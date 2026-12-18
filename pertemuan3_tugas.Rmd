@@ -1,0 +1,478 @@
+---
+title: "Pertemuan 3 - Regresi dengan Peubah Lag"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    theme: flatly
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+```
+
+## Packages
+
+```{r packages}
+library(dLagM)
+library(dynlm)
+library(MLmetrics)
+library(lmtest)
+library(car)
+```
+
+---
+
+# Data 1: Market Share & Price
+
+## Impor Data
+
+```{r data1-impor}
+data1 <- data.frame(
+  Period = 1:20,
+  Yt = c(3.63, 4.20, 3.33, 4.54, 2.89, 4.87, 4.90, 5.29, 6.18, 7.20,
+         7.25, 6.09, 6.80, 8.65, 8.43, 8.29, 7.18, 7.90, 8.45, 8.23),
+  Xt = c(0.97, 0.95, 0.99, 0.91, 0.98, 0.90, 0.89, 0.86, 0.85, 0.82,
+         0.79, 0.83, 0.81, 0.77, 0.76, 0.80, 0.83, 0.79, 0.76, 0.78)
+)
+str(data1)
+data1
+```
+
+## Pembagian Data
+
+```{r data1-split}
+train1 <- data1[1:15, ]
+test1  <- data1[16:20, ]
+
+train1.ts <- ts(train1)
+test1.ts  <- ts(test1)
+data1.ts  <- ts(data1)
+```
+
+## Model Koyck
+
+### Pemodelan
+
+```{r data1-koyck-model}
+model1.koyck <- koyckDlm(x = train1$Xt, y = train1$Yt)
+summary(model1.koyck)
+AIC(model1.koyck)
+BIC(model1.koyck)
+```
+
+### Peramalan dan Akurasi
+
+```{r data1-koyck-fore}
+fore1.koyck <- forecast(model = model1.koyck, x = test1$Xt, h = 5)
+fore1.koyck
+
+mape1.koyck <- MAPE(fore1.koyck$forecasts, test1$Yt)
+mape1.koyck
+
+GoF(model1.koyck)
+```
+
+## Regression with Distributed Lag
+
+### Pemodelan (Lag = 2)
+
+```{r data1-dlm-model}
+model1.dlm <- dlm(x = train1$Xt, y = train1$Yt, q = 2)
+summary(model1.dlm)
+AIC(model1.dlm)
+BIC(model1.dlm)
+```
+
+### Peramalan dan Akurasi
+
+```{r data1-dlm-fore}
+fore1.dlm <- forecast(model = model1.dlm, x = test1$Xt, h = 5)
+fore1.dlm
+
+mape1.dlm <- MAPE(fore1.dlm$forecasts, test1$Yt)
+mape1.dlm
+
+GoF(model1.dlm)
+```
+
+### Lag Optimum
+
+```{r data1-dlm-opt}
+finiteDLMauto(formula = Yt ~ Xt,
+              data = data.frame(train1), q.min = 1, q.max = 10,
+              model.type = "dlm", error.type = "AIC", trace = TRUE)
+```
+
+```{r data1-dlm2}
+model1.dlm2 <- dlm(x = train1$Xt, y = train1$Yt, q = 1)
+summary(model1.dlm2)
+AIC(model1.dlm2)
+BIC(model1.dlm2)
+
+fore1.dlm2 <- forecast(model = model1.dlm2, x = test1$Xt, h = 5)
+mape1.dlm2 <- MAPE(fore1.dlm2$forecasts, test1$Yt)
+mape1.dlm2
+
+GoF(model1.dlm2)
+```
+
+## Model Autoregressive
+
+### Pemodelan
+
+```{r data1-ardl-model}
+model1.ardl <- ardlDlm(formula = Yt ~ Xt, data = train1, p = 1, q = 1)
+summary(model1.ardl)
+AIC(model1.ardl)
+BIC(model1.ardl)
+```
+
+### Peramalan dan Akurasi
+
+```{r data1-ardl-fore}
+fore1.ardl <- forecast(model = model1.ardl, x = test1$Xt, h = 5)
+fore1.ardl
+
+mape1.ardl <- MAPE(fore1.ardl$forecasts, test1$Yt)
+mape1.ardl
+
+GoF(model1.ardl)
+```
+
+### Lag Optimum
+
+```{r data1-ardl-opt}
+model1.ardl.opt <- ardlBoundOrders(data = data.frame(data1), ic = "AIC",
+                                   formula = Yt ~ Xt)
+model1.ardl.opt
+
+min_p1 <- c()
+for (i in 1:6) {
+  min_p1[i] <- min(model1.ardl.opt$Stat.table[[i]])
+}
+q_opt1 <- which(min_p1 == min(min_p1, na.rm = TRUE))
+p_opt1 <- which(model1.ardl.opt$Stat.table[[q_opt1]] ==
+                  min(model1.ardl.opt$Stat.table[[q_opt1]], na.rm = TRUE))
+data.frame("q_optimum" = q_opt1, "p_optimum" = p_opt1,
+           "AIC" = model1.ardl.opt$min.Stat)
+```
+
+## Pemodelan DLM & ARDL dengan Library `dynlm`
+
+```{r data1-dynlm}
+cons1_lm1 <- dynlm(Yt ~ Xt + L(Xt), data = train1.ts)
+cons1_lm2 <- dynlm(Yt ~ Xt + L(Yt), data = train1.ts)
+cons1_lm3 <- dynlm(Yt ~ Xt + L(Xt) + L(Yt), data = train1.ts)
+cons1_lm4 <- dynlm(Yt ~ Xt + L(Xt) + L(Xt, 2), data = train1.ts)
+```
+
+### Ringkasan Model
+
+```{r data1-dynlm-summary}
+summary(cons1_lm1)
+summary(cons1_lm2)
+summary(cons1_lm3)
+summary(cons1_lm4)
+```
+
+### SSE
+
+```{r data1-dynlm-sse}
+deviance(cons1_lm1)
+deviance(cons1_lm2)
+deviance(cons1_lm3)
+deviance(cons1_lm4)
+```
+
+### Uji `encomptest`
+
+```{r data1-encomptest}
+if (require("lmtest")) encomptest(cons1_lm1, cons1_lm2)
+```
+
+### Uji Asumsi
+
+#### Uji Autokorelasi Residual
+
+```{r data1-dw}
+dwtest(cons1_lm1)
+dwtest(cons1_lm2)
+dwtest(cons1_lm3)
+dwtest(cons1_lm4)
+```
+
+#### Uji Heterogenitas
+
+```{r data1-bp}
+bptest(cons1_lm1)
+bptest(cons1_lm2)
+bptest(cons1_lm3)
+bptest(cons1_lm4)
+```
+
+#### Uji Normalitas
+
+```{r data1-shapiro}
+shapiro.test(residuals(cons1_lm1))
+shapiro.test(residuals(cons1_lm2))
+shapiro.test(residuals(cons1_lm3))
+shapiro.test(residuals(cons1_lm4))
+```
+
+## Perbandingan Model
+
+```{r data1-akurasi}
+akurasi1 <- matrix(c(mape1.koyck, mape1.dlm, mape1.dlm2, mape1.ardl))
+row.names(akurasi1) <- c("Koyck", "DLM 1", "DLM 2", "Autoregressive")
+colnames(akurasi1) <- c("MAPE")
+akurasi1
+```
+
+### Plot
+
+```{r data1-plot}
+par(mfrow = c(1, 1))
+ylim1 <- range(c(test1$Yt, fore1.koyck$forecasts, fore1.dlm$forecasts,
+                 fore1.dlm2$forecasts, fore1.ardl$forecasts))
+plot(test1$Xt, test1$Yt, type = "b", col = "black", ylim = ylim1,
+     xlab = "Price (Xt)", ylab = "Market Share (Yt)",
+     main = "Perbandingan Aktual vs Ramalan (Data 1)")
+points(test1$Xt, fore1.koyck$forecasts, col = "red");    lines(test1$Xt, fore1.koyck$forecasts, col = "red")
+points(test1$Xt, fore1.dlm$forecasts, col = "blue");     lines(test1$Xt, fore1.dlm$forecasts, col = "blue")
+points(test1$Xt, fore1.dlm2$forecasts, col = "orange");  lines(test1$Xt, fore1.dlm2$forecasts, col = "orange")
+points(test1$Xt, fore1.ardl$forecasts, col = "green");   lines(test1$Xt, fore1.ardl$forecasts, col = "green")
+legend("topright",
+       c("Aktual", "Koyck", "DLM 1", "DLM 2", "Autoregressive"),
+       lty = 1, col = c("black", "red", "blue", "orange", "green"), cex = 0.8)
+```
+
+---
+
+# Data 2: Sales & Advertising
+
+## Impor Data
+
+```{r data2-impor}
+data2 <- data.frame(
+  Year = 1975:2014,
+  Yt = c(11.7, 12.0, 12.3, 12.8, 13.1, 13.6, 13.9, 14.4, 14.7, 15.3,
+         15.5, 15.8, 16.1, 16.6, 16.9, 16.7, 16.9, 17.4, 17.6, 17.9,
+         18.0, 17.9, 18.0, 18.2, 18.2, 18.3, 18.6, 19.2, 19.3, 19.5,
+         19.2, 19.3, 19.5, 20.0, 20.0, 19.9, 19.8, 19.9, 20.2, 21.0),
+  Xt = c(9.4, 9.6, 10.0, 10.4, 10.8, 10.9, 11.7, 12.2, 12.5, 12.9,
+         13.0, 13.2, 13.8, 14.2, 14.6, 14.4, 15.0, 15.4, 15.7, 15.9,
+         15.9, 16.0, 16.3, 16.2, 16.8, 17.3, 17.6, 18.1, 18.3, 18.5,
+         18.7, 18.9, 19.2, 20.0, 20.0, 20.3, 20.4, 21.0, 21.5, 22.1)
+)
+str(data2)
+data2
+```
+
+## Pembagian Data
+
+```{r data2-split}
+train2 <- data2[1:32, ]
+test2  <- data2[33:40, ]
+
+train2.ts <- ts(train2)
+test2.ts  <- ts(test2)
+data2.ts  <- ts(data2)
+```
+
+## Model Koyck
+
+### Pemodelan
+
+```{r data2-koyck-model}
+model2.koyck <- koyckDlm(x = train2$Xt, y = train2$Yt)
+summary(model2.koyck)
+AIC(model2.koyck)
+BIC(model2.koyck)
+```
+
+### Peramalan dan Akurasi
+
+```{r data2-koyck-fore}
+fore2.koyck <- forecast(model = model2.koyck, x = test2$Xt, h = 8)
+fore2.koyck
+
+mape2.koyck <- MAPE(fore2.koyck$forecasts, test2$Yt)
+mape2.koyck
+
+GoF(model2.koyck)
+```
+
+## Regression with Distributed Lag
+
+### Pemodelan (Lag = 2)
+
+```{r data2-dlm-model}
+model2.dlm <- dlm(x = train2$Xt, y = train2$Yt, q = 2)
+summary(model2.dlm)
+AIC(model2.dlm)
+BIC(model2.dlm)
+```
+
+### Peramalan dan Akurasi
+
+```{r data2-dlm-fore}
+fore2.dlm <- forecast(model = model2.dlm, x = test2$Xt, h = 8)
+fore2.dlm
+
+mape2.dlm <- MAPE(fore2.dlm$forecasts, test2$Yt)
+mape2.dlm
+
+GoF(model2.dlm)
+```
+
+### Lag Optimum
+
+```{r data2-dlm-opt}
+finiteDLMauto(formula = Yt ~ Xt,
+              data = data.frame(train2), q.min = 1, q.max = 10,
+              model.type = "dlm", error.type = "AIC", trace = TRUE)
+```
+
+```{r data2-dlm2}
+model2.dlm2 <- dlm(x = train2$Xt, y = train2$Yt, q = 1)
+summary(model2.dlm2)
+AIC(model2.dlm2)
+BIC(model2.dlm2)
+
+fore2.dlm2 <- forecast(model = model2.dlm2, x = test2$Xt, h = 8)
+mape2.dlm2 <- MAPE(fore2.dlm2$forecasts, test2$Yt)
+mape2.dlm2
+
+GoF(model2.dlm2)
+```
+
+## Model Autoregressive
+
+### Pemodelan
+
+```{r data2-ardl-model}
+model2.ardl <- ardlDlm(formula = Yt ~ Xt, data = train2, p = 1, q = 1)
+summary(model2.ardl)
+AIC(model2.ardl)
+BIC(model2.ardl)
+```
+
+### Peramalan dan Akurasi
+
+```{r data2-ardl-fore}
+fore2.ardl <- forecast(model = model2.ardl, x = test2$Xt, h = 8)
+fore2.ardl
+
+mape2.ardl <- MAPE(fore2.ardl$forecasts, test2$Yt)
+mape2.ardl
+
+GoF(model2.ardl)
+```
+
+### Lag Optimum
+
+```{r data2-ardl-opt}
+model2.ardl.opt <- ardlBoundOrders(data = data.frame(data2), ic = "AIC",
+                                   formula = Yt ~ Xt)
+model2.ardl.opt
+
+min_p2 <- c()
+for (i in 1:6) {
+  min_p2[i] <- min(model2.ardl.opt$Stat.table[[i]])
+}
+q_opt2 <- which(min_p2 == min(min_p2, na.rm = TRUE))
+p_opt2 <- which(model2.ardl.opt$Stat.table[[q_opt2]] ==
+                  min(model2.ardl.opt$Stat.table[[q_opt2]], na.rm = TRUE))
+data.frame("q_optimum" = q_opt2, "p_optimum" = p_opt2,
+           "AIC" = model2.ardl.opt$min.Stat)
+```
+
+## Pemodelan DLM & ARDL dengan Library `dynlm`
+
+```{r data2-dynlm}
+cons2_lm1 <- dynlm(Yt ~ Xt + L(Xt), data = train2.ts)
+cons2_lm2 <- dynlm(Yt ~ Xt + L(Yt), data = train2.ts)
+cons2_lm3 <- dynlm(Yt ~ Xt + L(Xt) + L(Yt), data = train2.ts)
+cons2_lm4 <- dynlm(Yt ~ Xt + L(Xt) + L(Xt, 2), data = train2.ts)
+```
+
+### Ringkasan Model
+
+```{r data2-dynlm-summary}
+summary(cons2_lm1)
+summary(cons2_lm2)
+summary(cons2_lm3)
+summary(cons2_lm4)
+```
+
+### SSE
+
+```{r data2-dynlm-sse}
+deviance(cons2_lm1)
+deviance(cons2_lm2)
+deviance(cons2_lm3)
+deviance(cons2_lm4)
+```
+
+### Uji `encomptest`
+
+```{r data2-encomptest}
+if (require("lmtest")) encomptest(cons2_lm1, cons2_lm2)
+```
+
+### Uji Asumsi
+
+#### Uji Autokorelasi Residual
+
+```{r data2-dw}
+dwtest(cons2_lm1)
+dwtest(cons2_lm2)
+dwtest(cons2_lm3)
+dwtest(cons2_lm4)
+```
+
+#### Uji Heterogenitas
+
+```{r data2-bp}
+bptest(cons2_lm1)
+bptest(cons2_lm2)
+bptest(cons2_lm3)
+bptest(cons2_lm4)
+```
+
+#### Uji Normalitas
+
+```{r data2-shapiro}
+shapiro.test(residuals(cons2_lm1))
+shapiro.test(residuals(cons2_lm2))
+shapiro.test(residuals(cons2_lm3))
+shapiro.test(residuals(cons2_lm4))
+```
+
+## Perbandingan Model
+
+```{r data2-akurasi}
+akurasi2 <- matrix(c(mape2.koyck, mape2.dlm, mape2.dlm2, mape2.ardl))
+row.names(akurasi2) <- c("Koyck", "DLM 1", "DLM 2", "Autoregressive")
+colnames(akurasi2) <- c("MAPE")
+akurasi2
+```
+
+### Plot
+
+```{r data2-plot}
+par(mfrow = c(1, 1))
+ylim2 <- range(c(test2$Yt, fore2.koyck$forecasts, fore2.dlm$forecasts,
+                 fore2.dlm2$forecasts, fore2.ardl$forecasts))
+plot(test2$Xt, test2$Yt, type = "b", col = "black", ylim = ylim2,
+     xlab = "Advertising (Xt)", ylab = "Sales (Yt)",
+     main = "Perbandingan Aktual vs Ramalan (Data 2)")
+points(test2$Xt, fore2.koyck$forecasts, col = "red");    lines(test2$Xt, fore2.koyck$forecasts, col = "red")
+points(test2$Xt, fore2.dlm$forecasts, col = "blue");     lines(test2$Xt, fore2.dlm$forecasts, col = "blue")
+points(test2$Xt, fore2.dlm2$forecasts, col = "orange");  lines(test2$Xt, fore2.dlm2$forecasts, col = "orange")
+points(test2$Xt, fore2.ardl$forecasts, col = "green");   lines(test2$Xt, fore2.ardl$forecasts, col = "green")
+legend("topleft",
+       c("Aktual", "Koyck", "DLM 1", "DLM 2", "Autoregressive"),
+       lty = 1, col = c("black", "red", "blue", "orange", "green"), cex = 0.8)
+```
