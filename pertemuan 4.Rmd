@@ -1,0 +1,239 @@
+---
+title: "Simulasi Proses MA(2), AR(2), dan ARMA(2,2)"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    theme: flatly
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+set.seed(123)
+```
+
+## Packages
+
+```{r packages}
+library(TSA)
+```
+
+---
+
+# 1. Proses MA(2) ($\theta_1 = 0.4, \theta_2 = 0.6, n = 300$)
+
+## Pembangkitan Data (Manual & `arima.sim`)
+
+```{r ma2-sim}
+n <- 300
+wn <- rnorm(n + 2)
+
+# Manual: Y_t = e_t + 0.4*e_{t-1} + 0.6*e_{t-2}
+ma2_manual <- numeric(n)
+for (t in 1:n) {
+  ma2_manual[t] <- wn[t + 2] + 0.4 * wn[t + 1] + 0.6 * wn[t]
+}
+ma2_manual <- ts(ma2_manual)
+
+# arima.sim
+ma2_sim <- arima.sim(list(order = c(0, 0, 2), ma = c(0.4, 0.6)), n = n)
+
+head(cbind(Manual = ma2_manual, ArimaSim = ma2_sim), 10)
+```
+
+## Plot Time Series, ACF, PACF, dan EACF
+
+```{r ma2-plots}
+par(mfrow = c(2, 2))
+ts.plot(ma2_manual, main = "Time Series MA(2) - Manual", ylab = "Yt")
+ts.plot(ma2_sim, main = "Time Series MA(2) - arima.sim", ylab = "Yt")
+acf(ma2_manual, main = "ACF MA(2) - Manual")
+pacf(ma2_manual, main = "PACF MA(2) - Manual")
+
+par(mfrow = c(1, 2))
+acf(ma2_sim, main = "ACF MA(2) - arima.sim")
+pacf(ma2_sim, main = "PACF MA(2) - arima.sim")
+par(mfrow = c(1, 1))
+```
+
+```{r ma2-eacf}
+eacf(ma2_manual)
+eacf(ma2_sim)
+```
+
+*Identifikasi: Data stasioner (berfluktuasi di sekitar rata-rata konstan 0; ACF cut-off pada lag 2).*
+
+## Scatterplot $Y_t$ vs $Y_{t-1}, Y_{t-2}, Y_{t-3}$
+
+```{r ma2-scatter}
+par(mfrow = c(1, 3))
+plot(ma2_sim[-n], ma2_sim[-1], main = "Yt vs Yt-1 (MA(2))", xlab = "Yt-1", ylab = "Yt")
+plot(ma2_sim[1:(n - 2)], ma2_sim[3:n], main = "Yt vs Yt-2 (MA(2))", xlab = "Yt-2", ylab = "Yt")
+plot(ma2_sim[1:(n - 3)], ma2_sim[4:n], main = "Yt vs Yt-3 (MA(2))", xlab = "Yt-3", ylab = "Yt")
+par(mfrow = c(1, 1))
+```
+
+## Autokorelasi Empiris vs Teoritis
+
+```{r ma2-acf-compare}
+acf_emp_ma2 <- c(
+  rho1 = cor(ma2_sim[-n], ma2_sim[-1]),
+  rho2 = cor(ma2_sim[1:(n - 2)], ma2_sim[3:n]),
+  rho3 = cor(ma2_sim[1:(n - 3)], ma2_sim[4:n])
+)
+
+theta1 <- 0.4; theta2 <- 0.6
+acf_teo_ma2 <- c(
+  rho1 = (theta1 + theta1 * theta2) / (1 + theta1^2 + theta2^2),
+  rho2 = theta2 / (1 + theta1^2 + theta2^2),
+  rho3 = 0
+)
+
+cbind(Empiris = acf_emp_ma2, Teoritis_Rumus = acf_teo_ma2,
+      Teoritis_ARMAacf = ARMAacf(ma = c(0.4, 0.6), lag.max = 3)[-1])
+```
+
+---
+
+# 2. Proses AR(2) ($\phi_1 = 0.5, \phi_2 = 0.2, n = 300$)
+
+## Pembangkitan Data (Manual & `arima.sim`)
+
+```{r ar2-sim}
+wn2 <- rnorm(n)
+
+# Manual: Y_t = 0.5*Y_{t-1} + 0.2*Y_{t-2} + e_t
+ar2_manual <- numeric(n)
+ar2_manual[1] <- wn2[1]
+ar2_manual[2] <- 0.5 * ar2_manual[1] + wn2[2]
+for (t in 3:n) {
+  ar2_manual[t] <- 0.5 * ar2_manual[t - 1] + 0.2 * ar2_manual[t - 2] + wn2[t]
+}
+ar2_manual <- ts(ar2_manual)
+
+# arima.sim
+ar2_sim <- arima.sim(list(order = c(2, 0, 0), ar = c(0.5, 0.2)), n = n)
+
+head(cbind(Manual = ar2_manual, ArimaSim = ar2_sim), 10)
+```
+
+## Plot Time Series, ACF, PACF, dan EACF
+
+```{r ar2-plots}
+par(mfrow = c(2, 2))
+ts.plot(ar2_manual, main = "Time Series AR(2) - Manual", ylab = "Yt")
+ts.plot(ar2_sim, main = "Time Series AR(2) - arima.sim", ylab = "Yt")
+acf(ar2_manual, main = "ACF AR(2) - Manual")
+pacf(ar2_manual, main = "PACF AR(2) - Manual")
+
+par(mfrow = c(1, 2))
+acf(ar2_sim, main = "ACF AR(2) - arima.sim")
+pacf(ar2_sim, main = "PACF AR(2) - arima.sim")
+par(mfrow = c(1, 1))
+```
+
+```{r ar2-eacf}
+eacf(ar2_manual)
+eacf(ar2_sim)
+```
+
+*Identifikasi: Data stasioner ($\phi_1 + \phi_2 = 0.7 < 1$; ACF tails off, PACF cut-off pada lag 2).*
+
+## Scatterplot $Y_t$ vs $Y_{t-1}, Y_{t-2}, Y_{t-3}$
+
+```{r ar2-scatter}
+par(mfrow = c(1, 3))
+plot(ar2_sim[-n], ar2_sim[-1], main = "Yt vs Yt-1 (AR(2))", xlab = "Yt-1", ylab = "Yt")
+plot(ar2_sim[1:(n - 2)], ar2_sim[3:n], main = "Yt vs Yt-2 (AR(2))", xlab = "Yt-2", ylab = "Yt")
+plot(ar2_sim[1:(n - 3)], ar2_sim[4:n], main = "Yt vs Yt-3 (AR(2))", xlab = "Yt-3", ylab = "Yt")
+par(mfrow = c(1, 1))
+```
+
+## Autokorelasi Empiris vs Teoritis
+
+```{r ar2-acf-compare}
+acf_emp_ar2 <- c(
+  rho1 = cor(ar2_sim[-n], ar2_sim[-1]),
+  rho2 = cor(ar2_sim[1:(n - 2)], ar2_sim[3:n]),
+  rho3 = cor(ar2_sim[1:(n - 3)], ar2_sim[4:n])
+)
+
+phi1 <- 0.5; phi2 <- 0.2
+rho1_ar2 <- phi1 / (1 - phi2)
+rho2_ar2 <- phi1 * rho1_ar2 + phi2
+rho3_ar2 <- phi1 * rho2_ar2 + phi2 * rho1_ar2
+
+cbind(Empiris = acf_emp_ar2,
+      Teoritis_Rumus = c(rho1 = rho1_ar2, rho2 = rho2_ar2, rho3 = rho3_ar2),
+      Teoritis_ARMAacf = ARMAacf(ar = c(0.5, 0.2), lag.max = 3)[-1])
+```
+
+---
+
+# 3. Proses ARMA(2,2) ($\phi_1 = 0.5, \phi_2 = 0.2, \theta_1 = 0.4, \theta_2 = 0.6, n = 300$)
+
+## Pembangkitan Data (Manual & `arima.sim`)
+
+```{r arma22-sim}
+wn3 <- rnorm(n + 2)
+
+# Manual: Y_t = 0.5*Y_{t-1} + 0.2*Y_{t-2} + e_t + 0.4*e_{t-1} + 0.6*e_{t-2}
+arma22_manual <- numeric(n)
+arma22_manual[1] <- wn3[3] + 0.4 * wn3[2] + 0.6 * wn3[1]
+arma22_manual[2] <- 0.5 * arma22_manual[1] + wn3[4] + 0.4 * wn3[3] + 0.6 * wn3[2]
+for (t in 3:n) {
+  arma22_manual[t] <- 0.5 * arma22_manual[t - 1] + 0.2 * arma22_manual[t - 2] +
+    wn3[t + 2] + 0.4 * wn3[t + 1] + 0.6 * wn3[t]
+}
+arma22_manual <- ts(arma22_manual)
+
+# arima.sim
+arma22_sim <- arima.sim(list(order = c(2, 0, 2), ar = c(0.5, 0.2), ma = c(0.4, 0.6)), n = n)
+
+head(cbind(Manual = arma22_manual, ArimaSim = arma22_sim), 10)
+```
+
+## Plot Time Series, ACF, PACF, dan EACF
+
+```{r arma22-plots}
+par(mfrow = c(2, 2))
+ts.plot(arma22_manual, main = "Time Series ARMA(2,2) - Manual", ylab = "Yt")
+ts.plot(arma22_sim, main = "Time Series ARMA(2,2) - arima.sim", ylab = "Yt")
+acf(arma22_manual, main = "ACF ARMA(2,2) - Manual")
+pacf(arma22_manual, main = "PACF ARMA(2,2) - Manual")
+
+par(mfrow = c(1, 2))
+acf(arma22_sim, main = "ACF ARMA(2,2) - arima.sim")
+pacf(arma22_sim, main = "PACF ARMA(2,2) - arima.sim")
+par(mfrow = c(1, 1))
+```
+
+```{r arma22-eacf}
+eacf(arma22_manual)
+eacf(arma22_sim)
+```
+
+*Identifikasi: Data stasioner (komponen AR memenuhi $\phi_1 + \phi_2 = 0.7 < 1$; ACF dan PACF keduanya tails off).*
+
+## Scatterplot $Y_t$ vs $Y_{t-1}, Y_{t-2}, Y_{t-3}$
+
+```{r arma22-scatter}
+par(mfrow = c(1, 3))
+plot(arma22_sim[-n], arma22_sim[-1], main = "Yt vs Yt-1 (ARMA(2,2))", xlab = "Yt-1", ylab = "Yt")
+plot(arma22_sim[1:(n - 2)], arma22_sim[3:n], main = "Yt vs Yt-2 (ARMA(2,2))", xlab = "Yt-2", ylab = "Yt")
+plot(arma22_sim[1:(n - 3)], arma22_sim[4:n], main = "Yt vs Yt-3 (ARMA(2,2))", xlab = "Yt-3", ylab = "Yt")
+par(mfrow = c(1, 1))
+```
+
+## Autokorelasi Empiris vs Teoritis
+
+```{r arma22-acf-compare}
+acf_emp_arma22 <- c(
+  rho1 = cor(arma22_sim[-n], arma22_sim[-1]),
+  rho2 = cor(arma22_sim[1:(n - 2)], arma22_sim[3:n]),
+  rho3 = cor(arma22_sim[1:(n - 3)], arma22_sim[4:n])
+)
+
+cbind(Empiris = acf_emp_arma22,
+      Teoritis_ARMAacf = ARMAacf(ar = c(0.5, 0.2), ma = c(0.4, 0.6), lag.max = 3)[-1])
+```
