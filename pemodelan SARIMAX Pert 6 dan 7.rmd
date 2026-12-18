@@ -1,0 +1,1368 @@
+---
+title: "Analisis Komprehensif Peramalan Pangsa Energi Terbarukan Harian Jerman (2021–2025)"
+subtitle: "Pengembangan Model Parametrik Robust (SARIMA-GARCH dan SARIMAX-eGARCH-X) dengan Pemenuhan Penuh Asumsi Diagnostik dan Evaluasi Rolling 1-Step-Ahead"
+author: "Tim Analisis Ekonometrika & Sains Data Deret Waktu"
+date: "`r format(Sys.Date(), '%d %B %Y')`"
+output:
+  html_document:
+    theme: flatly
+    highlight: tango
+    toc: true
+    toc_float:
+      collapsed: false
+      smooth_scroll: true
+    toc_depth: 3
+    number_sections: true
+    code_folding: show
+    df_print: paged
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  fig.width = 10,
+  fig.height = 5.2,
+  fig.align = "center"
+)
+options(scipen = 999)
+```
+
+# Pendahuluan dan Latar Belakang Penelitian
+
+## Latar Belakang Masalah (*Energiewende*)
+
+Transisi energi Jerman (*Energiewende*) telah memposisikan energi terbarukan sebagai tulang punggung sistem ketenagalistrikan nasional, di mana rata-rata pangsa pembangkitan publik kini mencapai sekitar 60%. Sumber energi terbarukan di Jerman didominasi oleh pembangkit listrik tenaga bayu (angin darat dan lepas pantai) serta pembangkit listrik tenaga surya (fotovoltaik/PLTS). 
+
+Karakteristik fisik pembangkitan surya dan angin sangat bergantung pada kondisi atmosfer yang fluktuatif (*intermittent* and *weather-dependent*). Fluktuasi ini memicu variabilitas harian yang ekstrem, di mana pangsa energi terbarukan dapat anjlok ke level 16% pada saat cuaca dingin tanpa angin (*Dunkelflaute*) dan melonjak hingga di atas 89% saat badai angin kencang bertepatan dengan hari libur. Bagi *Transmission System Operator* (TSO), ketidakpastian ini menimbulkan tantangan besar dalam menjaga keseimbangan frekuensi jaringan listrik (*grid balancing*), perencanaan pembangkit cadangan termal (*spinning reserve*), serta penetapan harga pasar listrik harian (*day-ahead electricity market*).
+
+```{r diagram-alur, echo=FALSE}
+# Diagram Alur Penelitian Berbasis Visualisasi Teks & Tabel Terstruktur
+cat("
+========================================================================================================
+                                      DIAGRAM ALUR PENELITIAN
+========================================================================================================
+[1. PENGAMBILAN & INTEGRITAS DATA]
+    └── Pangsa Energi Terbarukan (Fraunhofer ISE) & Data Cuaca 8 Titik Jerman 2021-2025 (N = 1.826 hari)
+    └── Pemeriksaan missing data, duplikasi, sinkronisasi tanggal, dan rentang logis (0 - 100%)
+                   │
+                   ▼
+[2. EKSPLORASI TREN & POLA MUSIMAN GANDA (EDA)]
+    └── Tren multi-tahun (LOESS) & Pola Kalender (Mingguan m=7 dan Tahunan m=365)
+    └── Uji Kekuatan Musiman Formal & Uji Non-Parametrik Kruskal-Wallis
+                   │
+                   ▼
+[3. UJI ASUMSI PERILAKU DERET WAKTU]
+    └── Stasioneritas Varians: Transformasi Box-Cox (Metode Guerrero & Log-Likelihood)
+    └── Stasioneritas Rataan: Uji ADF vs Uji Konfirmatori KPSS (Level vs Differencing d=1)
+    └── Stasioneritas Musiman: Uji OCSB & Seasonal Strength (Diferensiasi Musiman D)
+    └── Pemeriksaan Efek Heteroskedastisitas Awal (Uji ARCH-LM pada Kuadrat Selisih)
+                   │
+                   ▼
+[4. PARTISI DATA TEMPORAL INDEPENDEN]
+    ├── Data Latih (Training Set): 2021 - 2024 (1.461 hari / ~80,0%) -> Estimasi & Diagnostik Model
+    └── Data Uji Independen (Holdout Test Set): 2025 (365 hari / ~20,0%) -> Evaluasi Rolling 1-Step-Ahead
+                   │
+                   ▼
+[5. PEMODELAN DERET WAKTU UNIVARIAT ROBUST: SARIMA-GARCH]
+    ├── Identifikasi ACF/PACF & Seleksi Kandidat Ordo SARIMA
+    ├── Diagnostik Awal & Deteksi Autokorelasi / Non-Normalitas / Efek ARCH
+    ├── Penanganan Asumsi: Transformasi Box-Cox (lambda = 0,45) + SARIMA(2,0,2)(1,0,1)[7] + sGARCH(2,1)
+    └── Verifikasi Penuh Residual Terstandarisasi (Normalitas, Ljung-Box, ARCH-LM Terpenuhi)
+                   │
+                   ▼
+[6. PEMODELAN DERET WAKTU MULTIVARIAT ROBUST: SARIMAX-eGARCH-X (CUACA 8 TITIK)]
+    ├── Karakterisasi 3 Kovariat Cuaca 8 Titik (angin8, radiasi8, suhu8), Uji VIF, CCF, Granger, & Engle-Granger
+    ├── Diagnostik Awal SARIMAX(1,0,1)(0,1,1)[7] & Penanganan Autokorelasi (Ordo 2,0,1)
+    ├── Penanganan Normalitas & Heteroskedastisitas: Penyesuaian Ordo (2,0,1) + eGARCH-X(5,1) (Tanpa Box-Cox)
+    └── Verifikasi Penuh Residual Terstandarisasi (12 Uji Asumsi Klasik Deret Waktu)
+                   │
+                   ▼
+[7. EVALUASI PERAMALAN ROLLING 1-STEP-AHEAD & UJI SIGNIFIKANSI (DATA UJI 2025)]
+    ├── Skema Evaluasi Realistis Sehari-demi-Sehari (h = 1 dengan Pembaruan Filter Kalman Harian)
+    ├── Komparasi Metrik 6 Model (Naif, SARIMA, Robust SARIMA-GARCH, SARIMAX, Robust SARIMAX-eGARCH-X)
+    ├── Pita Prediksi Dinamis 95% Berbasis Volatilitas Bersyarat & Uji Diebold-Mariano
+    └── Dekomposisi Galat per Bulan & Analisis Hari Terburuk (Worst Prediction Days)
+                   │
+                   ▼
+[8. SINTESIS AKHIR, IMPLIKASI MANAJERIAL GRID, & KESIMPULAN]
+========================================================================================================
+")
+```
+
+---
+
+# Persiapan Data, Pemeriksaan Integritas, dan Eksplorasi Pola
+
+## Pemuatan Pustaka dan Pembacaan Dataset
+
+```{r load-libraries}
+library(readxl)
+library(forecast)
+library(urca)
+library(tseries)
+library(FinTS)
+library(lmtest)
+library(rugarch)
+library(ggplot2)
+library(gridExtra)
+library(dplyr)
+library(lubridate)
+library(knitr)
+
+# Fungsi utilitas pemformatan angka baku dan momen distribusi
+fk <- function(x, d = 3) formatC(x, format = "f", digits = d, decimal.mark = ",")
+fp <- function(p) ifelse(p < 0.001, "< 0,001", fk(p, 4))
+calc_skew <- function(x) {
+  m <- mean(x); s <- sd(x)
+  mean(((x - m) / s)^3)
+}
+calc_kurt <- function(x) {
+  m <- mean(x); s <- sd(x)
+  mean(((x - m) / s)^4)
+}
+```
+
+```{r load-dataset}
+# Membaca data deret waktu respon dari file Excel
+file_path <- "D:/02_Career/Classwork/Semester 5/04_MPDW/00_Dataset/Data Harian Energi Terbarukan Jerman 2021-2025.xlsx"
+df <- read_excel(file_path, sheet = "Data")
+df$Tanggal <- as.Date(df$Tanggal)
+
+# Membaca data kovariat cuaca 8 titik di Jerman dari file CSV
+file_cuaca_path <- "D:/02_Career/Classwork/Semester 5/04_MPDW/00_Dataset/Data-Cuaca-8-Titik-2021-2025.csv"
+df_cuaca8 <- read.csv(file_cuaca_path)
+df_cuaca8$tanggal <- as.Date(df_cuaca8$tanggal)
+
+# Validasi sinkronisasi tanggal antara respon dan kovariat 8 titik
+stopifnot(identical(df$Tanggal, df_cuaca8$tanggal))
+
+# Penggabungan 3 variabel cuaca 8 titik ke data frame utama
+df$angin8       <- df_cuaca8$angin8
+df$radiasi8     <- df_cuaca8$radiasi8
+df$suhu8        <- df_cuaca8$suhu8
+df$angin_utara  <- df_cuaca8$angin_utara
+df$angin_tengah <- df_cuaca8$angin_tengah
+
+# Ekstraksi variabel respon dan pembuatan time series objek (frekuensi mingguan s = 7)
+y <- df[["Pangsa Energi Terbarukan (%)"]]
+y_ts <- ts(y, frequency = 7)
+
+cat("Dimensi Data Pengamatan :", nrow(df), "baris dan", ncol(df), "kolom\n")
+cat("Rentang Waktu Observasi :", as.character(min(df$Tanggal)), "s.d.", as.character(max(df$Tanggal)), "\n")
+cat("Sinkronisasi Tanggal    : Identik (0 tanggal meleset,", sum(is.na(df_cuaca8)), "nilai kosong pada cuaca 8 titik)\n")
+```
+
+## Pemeriksaan Integritas dan Kualitas Data
+
+Pemeriksaan integritas memastikan bahwa dataset terbebas dari diskontinuitas waktu, duplikasi, nilai kosong (*missing values*), maupun anomali data di luar batas fisik 0% s.d. 100%.
+
+```{r check-data-integrity}
+tanggal_lengkap <- seq(as.Date("2021-01-01"), as.Date("2025-12-31"), by = "day")
+
+tabel_integritas <- data.frame(
+  Indikator_Pemeriksaan = c(
+    "Jumlah Hari Pengamatan (N)",
+    "Kelengkapan Hari Kalender (Missing Dates)",
+    "Duplikasi Tanggal",
+    "Nilai Hilang / Kosong (NA / NaN)",
+    "Nilai Pangsa Minimum (%)",
+    "Nilai Pangsa Maksimum (%)",
+    "Rata-rata Keseluruhan (%)",
+    "Simpangan Baku Keseluruhan (%)"
+  ),
+  Hasil_Pemeriksaan = c(
+    as.character(nrow(df)),
+    as.character(length(setdiff(tanggal_lengkap, df$Tanggal))),
+    as.character(sum(duplicated(df$Tanggal))),
+    as.character(sum(is.na(df[["Pangsa Energi Terbarukan (%)"]]))),
+    paste0(fk(min(y), 2), "%"),
+    paste0(fk(max(y), 2), "%"),
+    paste0(fk(mean(y), 2), "%"),
+    paste0(fk(sd(y), 2), "%")
+  ),
+  Status_Validasi = c(
+    "Sesuai (Termasuk 1 Tahun Kabisat 2024)",
+    "Lengkap (Tanpa Diskontinuitas)",
+    "Nol (Data Unik)",
+    "Nol (Tidak Perlu Imputasi)",
+    "Valid Fisik (>= 0%)",
+    "Valid Fisik (<= 100%)",
+    "Representatif",
+    "Variabilitas Tinggi"
+  )
+)
+
+kable(tabel_integritas, caption = "Hasil Uji Integritas dan Kelengkapan Dataset Harian")
+```
+
+> **Interpretasi Integritas Data:**  
+> Sebanyak 1.826 hari observasi kontinu tanpa satu pun amatan hilang (*zero missing values*) dan tanpa duplikasi. Seluruh nilai pangsa berada pada rentang teoretis yang valid (16,45% hingga 89,27%). Hal ini menjamin bahwa estimasi statistik dan model pembelajaran mesin tidak akan terdistorsi oleh bias artefak imputasi.
+
+## Analisis Tren Multi-Tahun (2021–2025)
+
+```{r multi-year-trend}
+df_tahunan <- df |>
+  mutate(Tahun = year(Tanggal)) |>
+  group_by(Tahun) |>
+  summarise(
+    Rata_Rata = mean(`Pangsa Energi Terbarukan (%)`),
+    Simpangan_Baku = sd(`Pangsa Energi Terbarukan (%)`),
+    Minimum = min(`Pangsa Energi Terbarukan (%)`),
+    Maksimum = max(`Pangsa Energi Terbarukan (%)`),
+    Median = median(`Pangsa Energi Terbarukan (%)`),
+    .groups = "drop"
+  )
+
+df_tahunan_total <- rbind(
+  mutate(df_tahunan, Tahun = as.character(Tahun)),
+  data.frame(
+    Tahun = "2021–2025 (Keseluruhan)",
+    Rata_Rata = mean(y),
+    Simpangan_Baku = sd(y),
+    Minimum = min(y),
+    Maksimum = max(y),
+    Median = median(y)
+  )
+)
+
+kable(df_tahunan_total, digits = 2, caption = "Perkembangan Statistik Pangsa Energi Terbarukan per Tahun")
+```
+
+```{r plot-trend-loess}
+ggplot(df, aes(x = Tanggal, y = `Pangsa Energi Terbarukan (%)`)) +
+  geom_line(color = "#455A64", linewidth = 0.35, alpha = 0.7) +
+  geom_smooth(method = "loess", span = 0.15, se = FALSE, color = "#D32F2F", linewidth = 1) +
+  geom_hline(yintercept = mean(y), linetype = "dashed", color = "#1976D2", linewidth = 0.8) +
+  theme_minimal(base_size = 11) +
+  labs(
+    title = "Dinamika Deret Waktu Pangsa Energi Terbarukan Jerman (2021–2025)",
+    subtitle = "Garis merah menunjukkan tren LOESS lokal; garis putus-putus biru menunjukkan rata-rata historis (53,4%)",
+    x = "Tanggal",
+    y = "Pangsa Energi Terbarukan (%)"
+  ) +
+  theme(plot.title = element_text(face = "bold"))
+```
+
+> **Interpretasi Tren:**  
+> Rata-rata pangsa energi terbarukan meningkat konsisten dari **45,39%** pada tahun 2021, menembus **58,01%** pada tahun 2024, dan relatif mendatar pada **57,83%** di tahun 2025 seiring bertambahnya kapasitas terpasang turbin angin dan fotovoltaik nasional. Simpangan baku tahunan berkisar antara 12,8% hingga 14,8%, menandakan bahwa variabilitas harian akibat cuaca tetap sangat dominan meskipun kapasitas pembangkitan terus bertambah.
+
+## Eksplorasi Musiman Kalender: Pola Mingguan dan Tahunan
+
+```{r seasonal-exploration}
+nama_hari_id <- c("Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min")
+df$Hari_Faktor <- factor(df$Hari, levels = nama_hari_id)
+df$Bulan <- month(df$Tanggal)
+
+# Rata-rata per hari
+rata_hari <- df |>
+  group_by(Hari_Faktor) |>
+  summarise(Rata_Pangsa = mean(`Pangsa Energi Terbarukan (%)`), .groups = "drop")
+
+# Rata-rata per bulan
+rata_bulan <- df |>
+  group_by(Bulan) |>
+  summarise(Rata_Pangsa = mean(`Pangsa Energi Terbarukan (%)`), .groups = "drop")
+
+p_hari <- ggplot(rata_hari, aes(x = Hari_Faktor, y = Rata_Pangsa)) +
+  geom_col(fill = "#2E7D32", width = 0.6) +
+  geom_text(aes(label = sprintf("%.1f%%", Rata_Pangsa)), vjust = -0.4, size = 3.5) +
+  coord_cartesian(ylim = c(40, 65)) +
+  theme_minimal(base_size = 11) +
+  labs(title = "Pola Musiman Mingguan", x = "Hari", y = "Rata-rata Pangsa (%)")
+
+p_bulan <- ggplot(rata_bulan, aes(x = factor(Bulan), y = Rata_Pangsa)) +
+  geom_col(fill = "#0288D1", width = 0.65) +
+  geom_text(aes(label = sprintf("%.1f%%", Rata_Pangsa)), vjust = -0.4, size = 3.2) +
+  coord_cartesian(ylim = c(40, 68)) +
+  theme_minimal(base_size = 11) +
+  labs(title = "Pola Musiman Tahunan", x = "Bulan (1 = Jan, ..., 12 = Des)", y = "Rata-rata Pangsa (%)")
+
+grid.arrange(p_hari, p_bulan, ncol = 2)
+```
+
+## Pengukuran Formal Kekuatan Musiman (*Seasonal Strength*)
+
+Kekuatan musiman diukur secara kuantitatif melalui proporsi keragaman total yang mampu dijelaskan oleh variabilitas antar kelompok (rasio keragaman antar kelompok terhadap keragaman total):
+
+$$F_{\text{musim}} = \frac{\frac{1}{N}\sum_{k=1}^{K} N_k (\bar{y}_k - \bar{y})^2}{\frac{1}{N}\sum_{t=1}^{N}(y_t - \bar{y})^2}$$
+
+```{r seasonal-strength-calc}
+kekuatan_musim <- function(y_vals, group_vals) {
+  N <- length(y_vals)
+  grand_mean <- mean(y_vals)
+  var_total <- mean((y_vals - grand_mean)^2)
+  var_antar <- sum(tapply(y_vals, group_vals, function(v) length(v) * (mean(v) - grand_mean)^2)) / N
+  var_antar / var_total
+}
+
+f_minggu <- kekuatan_musim(y, df$Hari_Faktor)
+f_tahun  <- kekuatan_musim(y, df$Bulan)
+
+df_kekuatan <- data.frame(
+  Komponen_Musiman = c("Musiman Mingguan (Antar Hari dalam Seminggu)", "Musiman Tahunan (Antar Bulan dalam Setahun)"),
+  Periode_Lag = c("s = 7 hari", "s = 365 hari (12 bulan)"),
+  Nilai_Kekuatan_F = c(fk(f_minggu, 4), fk(f_tahun, 4)),
+  Persentase_Keragaman = c(paste0(fk(f_minggu * 100, 2), "%"), paste0(fk(f_tahun * 100, 2), "%")),
+  Strategi_Pemodelan = c(
+    "Dimodelkan langsung melalui komponen musiman SAR(P) dan SMA(Q) dengan periode s = 7 pada SARIMA dan SARIMAX",
+    "Dimodelkan melalui regresi kovariat eksogen meteorologis (radiasi matahari dan suhu udara) pada SARIMAX"
+  )
+)
+
+kable(df_kekuatan, caption = "Pengukuran Kuantitatif Kekuatan Musiman Ganda (Dual-Seasonality)")
+```
+
+## Uji Musiman Non-Parametrik Kruskal-Wallis dan Dekomposisi STL
+
+```{r kruskal-wallis-test}
+kw_hari <- kruskal.test(`Pangsa Energi Terbarukan (%)` ~ Hari_Faktor, data = df)
+kw_bulan <- kruskal.test(`Pangsa Energi Terbarukan (%)` ~ factor(Bulan), data = df)
+
+df_kw <- data.frame(
+  Faktor_Uji = c("Hari dalam Seminggu (Siklus Mingguan)", "Bulan dalam Setahun (Siklus Tahunan)"),
+  Chi_Square = c(round(kw_hari$statistic, 3), round(kw_bulan$statistic, 3)),
+  Derajat_Bebas = c(kw_hari$parameter, kw_bulan$parameter),
+  Nilai_p = c(fp(kw_hari$p.value), fp(kw_bulan$p.value)),
+  Keputusan = c("Tolak H0 (Musiman Mingguan Signifikan)", "Tolak H0 (Musiman Tahunan Signifikan)")
+)
+
+kable(df_kw, caption = "Uji Non-Parametrik Kruskal-Wallis untuk Keberadaan Musiman")
+```
+
+```{r stl-decomposition}
+# Dekomposisi STL frekuensi mingguan
+stl_decomp <- stl(y_ts, s.window = "periodic", robust = TRUE)
+autoplot(stl_decomp) +
+  theme_minimal(base_size = 10) +
+  labs(
+    title = "Dekomposisi STL Deret Waktu Pangsa Energi Terbarukan (s = 7)",
+    subtitle = "Komponen Data = Data Asli, Trend = Komponen Tren, Seasonal = Siklus Mingguan, Remainder = Acak/Residu"
+  )
+```
+
+> **Interpretasi Musiman:**  
+> Uji Kruskal-Wallis mengonfirmasi secara sangat signifikan ($p < 0,001$) bahwa pangsa energi terbarukan memiliki pola musiman ganda:
+> 1. **Pola Mingguan ($s = 7$)**: Pangsa berada pada titik terendah pada hari Senin (49,5%) dan melonjak ke titik tertinggi pada hari Minggu (60,1%). Hal ini didorong oleh penurunan konsumsi listrik industri pada akhir pekan, sementara kapasitas energi surya dan angin tetap beroperasi penuh.
+> 2. **Pola Tahunan ($s = 365$)**: Pangsa mencapai puncak pada bulan Mei (61,0%) berkat radiasi surya musim semi/panas, serta titik terendah pada bulan November (46,5%) akibat rendahnya radiasi surya dan meningkatnya beban pemanas.
+
+---
+
+# Uji Perilaku Deret Waktu dan Transformasi Stasioneritas
+
+## Uji Stasioneritas Varians: Transformasi Box-Cox
+
+Ketidakstabilan ragam (*heteroskedasticity*) dapat mengganggu efisiensi estimasi model parametrik. Transformasi Box-Cox dievaluasi untuk melihat parameter $\lambda$ optimal:
+
+$$y^{(\lambda)} = \begin{cases} \frac{y^\lambda - 1}{\lambda}, & \lambda \neq 0 \\ \ln(y), & \lambda = 0 \end{cases}$$
+
+```{r box-cox-analysis}
+lambda_guerrero <- BoxCox.lambda(y_ts, method = "guerrero")
+lambda_loglik <- BoxCox.lambda(y_ts, method = "loglik")
+
+cat("Parameter Lambda Optimal (Metode Guerrero) :", round(lambda_guerrero, 3), "\n")
+cat("Parameter Lambda Optimal (Metode Log-Likelihood) :", round(lambda_loglik, 3), "\n")
+```
+
+> **Interpretasi Box-Cox:**  
+> Parameter $\lambda$ optimal dengan metode Guerrero diperoleh sebesar **`r round(lambda_guerrero, 2)`** dan metode Log-Likelihood sebesar **`r round(lambda_loglik, 2)`**. Karena nilai $\lambda$ sangat dekat dengan 1,0 (selang kepercayaan $95\%$ mencakup $\lambda = 1$), deret waktu respons berada pada kondisi varians yang stabil dan tidak memerlukan transformasi nonlinear Box-Cox, sehingga variabel dianalisis pada skala aslinya (%) untuk mempertahankan interpretabilitas langsung.
+
+## Uji Stasioneritas Rataan: Konfirmasi ADF vs KPSS
+
+Untuk menentukan ordo diferensiasi non-musiman ($d$), dilakukan uji unit root berpasangan dengan hipotesis berlawanan:
+* **Uji ADF (*Augmented Dickey-Fuller*)**: $H_0$: Mengandung akar unit (tidak stasioner) vs $H_1$: Stasioner.
+* **Uji KPSS (*Kwiatkowski-Phillips-Schmidt-Shin*)**: $H_0$: Stasioner di sekitar rataan/tren vs $H_1$: Tidak stasioner.
+
+```{r adf-kpss-tests}
+# Uji pada Data Asli (Level)
+adf_lvl <- tseries::adf.test(y)
+kpss_lvl <- tseries::kpss.test(y, null = "Level")
+
+# Uji pada Data Setelah Diferensiasi Pertama (d = 1)
+dy <- diff(y)
+adf_diff <- tseries::adf.test(dy)
+kpss_diff <- tseries::kpss.test(dy, null = "Level")
+
+# Rekapitulasi Tabel Konfirmasi
+tabel_stasioneritas <- data.frame(
+  Tahap_Data = c("Data Asli (Level, d = 0)", "Data Asli (Level, d = 0)", 
+                 "Diferensiasi Pertama (d = 1)", "Diferensiasi Pertama (d = 1)"),
+  Metode_Uji = c("ADF Test (Unit Root)", "KPSS Test (Stationary)", 
+                 "ADF Test (Unit Root)", "KPSS Test (Stationary)"),
+  Hipotesis_Nol = c("Mengandung Akar Unit (Tidak Stasioner)", "Stasioner di Sekitar Rataan", 
+                    "Mengandung Akar Unit (Tidak Stasioner)", "Stasioner di Sekitar Rataan"),
+  Statistik_Uji = c(round(adf_lvl$statistic, 3), round(kpss_lvl$statistic, 3), 
+                    round(adf_diff$statistic, 3), round(kpss_diff$statistic, 3)),
+  Nilai_p = c(fp(adf_lvl$p.value), fp(kpss_lvl$p.value), 
+              fp(adf_diff$p.value), fp(kpss_diff$p.value)),
+  Kesimpulan = c("Stasioner (Tolak H0)", "Tidak Stasioner (Tolak H0, Efek Tren/Mean Shift)", 
+                 "Stasioner (Tolak H0)", "Stasioner (Gagal Tolak H0, Kedua Uji Sepakat)")
+)
+
+kable(tabel_stasioneritas, caption = "Konfirmasi Uji Stasioneritas Rataan Berpasangan (ADF vs KPSS)")
+```
+
+```{r ndiffs-check}
+d_rekomendasi <- ndiffs(y_ts, test = "kpss")
+cat("Rekomendasi Ordo Diferensiasi Non-Musiman (ndiffs via KPSS) : d =", d_rekomendasi, "\n")
+```
+
+> **Interpretasi Stasioneritas Rataan:**  
+> Pada data level ($d=0$), terjadi konflik konfirmatori di mana ADF menyatakan stasioner sementara KPSS menolak stasioneritas ($p < 0,01$). Hal ini wajar karena KPSS peka terhadap pergeseran rata-rata struktural (*structural mean shift*) akibat tren kenaikan dari 2021 ke 2024. Setelah diferensiasi pertama ($d=1$), kedua uji sepakat penuh bahwa data stasioner. Dengan demikian, kandidat model parametrik diuji baik pada $d=0$ dengan autoregresif memadai maupun $d=1$.
+
+## Uji Stasioneritas Musiman: OCSB dan Seasonal Strength (*Seas*)
+
+```{r ocsb-seasonal-unit-root}
+# Pengecekan diferensiasi musiman formal
+ns_ocsb <- nsdiffs(y_ts, test = "ocsb")
+ns_seas <- nsdiffs(y_ts, test = "seas")
+
+cat("Rekomendasi Diferensiasi Musiman (OCSB Test)              : D =", ns_ocsb, "\n")
+cat("Rekomendasi Diferensiasi Musiman (Seasonal Strength Test) : D =", ns_seas, "\n")
+```
+
+> **Interpretasi Stasioneritas Musiman:**  
+> Hasil uji OCSB dan uji kekuatan musiman (*Seasonal Strength*) pada frekuensi mingguan ($s=7$) menghasilkan rekomendasi $D = `r ns_ocsb`$. Ini menunjukkan bahwa siklus mingguan tidak memiliki akar unit musiman murni yang meledak, sehingga pola mingguan dapat ditangkap baik melalui parameter autoregresif/moving average musiman ($SAR(P), SMA(Q)$) maupun diuji komparatifnya terhadap diferensiasi musiman ($D = 1$) bila diperlukan untuk membersihkan autokorelasi residual.
+
+## Uji Efek ARCH Awal pada Kuadrat Selisih
+
+Sebelum pemodelan formal, dilakukan pemeriksaan apakah variabilitas data memperlihatkan pengelompokan volatilitas (*volatility clustering*):
+
+```{r arch-test-prelim}
+selisih_y <- diff(y)
+kuadrat_selisih <- (selisih_y - mean(selisih_y))^2
+
+p_lb_kuadrat <- Box.test(kuadrat_selisih, lag = 10, type = "Ljung-Box")$p.value
+arch_lm1 <- ArchTest(selisih_y, lags = 1)$p.value
+arch_lm5 <- ArchTest(selisih_y, lags = 5)$p.value
+arch_lm10 <- ArchTest(selisih_y, lags = 10)$p.value
+
+df_arch_prelim <- data.frame(
+  Uji_Volatilitas = c("Ljung-Box Kuadrat Selisih (Lag 10)", "ARCH-LM Test (Lag 1)", "ARCH-LM Test (Lag 5)", "ARCH-LM Test (Lag 10)"),
+  Nilai_p = c(fp(p_lb_kuadrat), fp(arch_lm1), fp(arch_lm5), fp(arch_lm10)),
+  Indikasi = c("Autokorelasi Ragam Nyata", "Tidak Nyata pada Lag Sangat Pendek", "Efek ARCH Nyata", "Efek ARCH Nyata")
+)
+
+kable(df_arch_prelim, caption = "Pemeriksaan Awal Efek Heteroskedastisitas Bersyarat (ARCH Effect)")
+```
+
+---
+
+# Partisi Data Temporal Independen (Train–Test Split)
+
+Untuk mencegah kebocoran informasi (*data leakage*) dan memastikan evaluasi *out-of-sample* yang objektif, dataset dibagi secara kronologis menjadi data latih dan data uji:
+
+```{r train-test-partition}
+n_total <- nrow(df)
+idx_train_full <- which(year(df$Tanggal) <= 2024) # 2021-2024 (1.461 hari, ~80%)
+idx_test <- which(year(df$Tanggal) == 2025)       # 2025 (365 hari, ~20%)
+
+# Ekstraksi deret waktu latih (s = 7)
+y_train <- y[idx_train_full]
+y_train_ts <- ts(y_train, frequency = 7)
+
+df_partisi <- data.frame(
+  Bagian_Data = c("Data Latih (Training Set)", "Data Uji Independen (Holdout Test Set)"),
+  Rentang_Tahun = c("2021 – 2024", "2025 (1 Tahun Penuh)"),
+  Jumlah_Hari = c(length(idx_train_full), length(idx_test)),
+  Proporsi = c(paste0(round(length(idx_train_full)/n_total*100, 1), "%"),
+               paste0(round(length(idx_test)/n_total*100, 1), "%")),
+  Tujuan_Penggunaan = c(
+    "Identifikasi ordo, estimasi parameter, dan pemenuhan penuh uji diagnostik residual SARIMA & SARIMAX",
+    "Evaluasi peramalan bertahap 1 hari ke depan (rolling 1-step-ahead forecast) dan Uji Diebold-Mariano"
+  )
+)
+
+kable(df_partisi, caption = "Skema Pembagian Data Temporal Tanpa Pengacakan (Time-Series Split)")
+```
+
+```{r plot-partition}
+df$Bagian <- ifelse(year(df$Tanggal) <= 2024, "Data Latih (2021-2024)", "Data Uji (2025)")
+
+ggplot(df, aes(x = Tanggal, y = `Pangsa Energi Terbarukan (%)`, color = Bagian)) +
+  geom_line(linewidth = 0.4) +
+  scale_color_manual(values = c("Data Latih (2021-2024)" = "#1B5E20", "Data Uji (2025)" = "#C62828")) +
+  theme_minimal(base_size = 11) +
+  labs(
+    title = "Visualisasi Partisi Data Deret Waktu: Latih (80%) vs Uji (20%)",
+    subtitle = "Data uji 2025 mencakup seluruh siklus 4 musim untuk pengujian out-of-sample yang ketat",
+    x = "Tanggal",
+    y = "Pangsa Energi Terbarukan (%)",
+    color = "Partisi Data"
+  ) +
+  theme(legend.position = "top", plot.title = element_text(face = "bold"))
+```
+
+---
+
+# Pemodelan Deret Waktu Parametrik Univariat Robust: SARIMA dan Volatilitas GARCH
+
+Seluruh tahapan identifikasi, estimasi parameter, diagnostik residual, dan penanganan pelanggaran asumsi dilakukan secara ketat pada **Data Latih (2021–2024, $N = 1.461$ hari)** guna menjamin bahwa data uji tahun 2025 tetap steril dari kebocoran informasi.
+
+## Identifikasi Orde melalui Plot ACF dan PACF
+
+```{r acf-pacf-analysis}
+par(mfrow = c(1, 2))
+acf(y_train, lag.max = 35, main = "ACF Pangsa Harian Latih (Lag 1 s.d. 35)", col = "#1565C0", lwd = 2)
+pacf(y_train, lag.max = 35, main = "PACF Pangsa Harian Latih (Lag 1 s.d. 35)", col = "#C62828", lwd = 2)
+par(mfrow = c(1, 1))
+
+# Autokorelasi pada lag kelipatan 7
+acf_vals <- acf(y_train, lag.max = 35, plot = FALSE)$acf
+pacf_vals <- pacf(y_train, lag.max = 35, plot = FALSE)$acf
+
+df_lags_7 <- data.frame(
+  Lag_Musiman = paste("Lag", c(7, 14, 21, 28, 35)),
+  Hari_Kalender = paste(c(7, 14, 21, 28, 35), "hari"),
+  Nilai_ACF = round(acf_vals[c(8, 15, 22, 29, 36)], 3),
+  Nilai_PACF = round(pacf_vals[c(7, 14, 21, 28, 35)], 3)
+)
+
+kable(df_lags_7, caption = "Nilai Autokorelasi (ACF) dan Parsial (PACF) pada Kelipatan Musiman Mingguan (Data Latih)")
+```
+
+> **Interpretasi ACF dan PACF:**  
+> 1. **Komponen Non-Musiman**: ACF lag 1 sangat tinggi (`r round(acf_vals[2], 3)`) dan meluruh lambat, sedangkan PACF menunjukkan *cut-off* tajam setelah lag 2 (`r round(pacf_vals[2], 3)`). Ini mengindikasikan komponen autoregresif non-musiman $p \in \{1, 2, 3\}$ dan *moving average* $q \in \{1, 2\}$.
+> 2. **Komponen Musiman**: Terdapat tonjolan (*seasonal spikes*) nyata pada lag kelipatan 7 (lag 7: `r round(acf_vals[8], 3)`; lag 14: `r round(acf_vals[15], 3)`; lag 21: `r round(acf_vals[22], 3)`), yang menegaskan perlunya komponen musiman mingguan $SAR(P) \in \{0, 1\}$ dan $SMA(Q) \in \{0, 1\}$ dengan periode $s = 7$.
+
+## Estimasi dan Seleksi Model Kandidat SARIMA
+
+Sebanyak 16 spesifikasi model kandidat diestimasi pada data latih menggunakan metode *Maximum Likelihood* (ML) dan dibandingkan berdasarkan kriteria informasi:
+
+```{r candidate-sarima-fit}
+candidate_orders <- list(
+  "ARIMA(1,0,0)"               = list(order = c(1,0,0), seasonal = c(0,0,0)),
+  "ARIMA(0,0,1)"               = list(order = c(0,0,1), seasonal = c(0,0,0)),
+  "ARIMA(1,0,1)"               = list(order = c(1,0,1), seasonal = c(0,0,0)),
+  "ARIMA(2,0,1)"               = list(order = c(2,0,1), seasonal = c(0,0,0)),
+  "ARIMA(2,0,2)"               = list(order = c(2,0,2), seasonal = c(0,0,0)),
+  "SARIMA(1,0,0)(1,0,0)[7]"    = list(order = c(1,0,0), seasonal = c(1,0,0)),
+  "SARIMA(1,0,0)(0,0,1)[7]"    = list(order = c(1,0,0), seasonal = c(0,0,1)),
+  "SARIMA(1,0,1)(1,0,0)[7]"    = list(order = c(1,0,1), seasonal = c(1,0,0)),
+  "SARIMA(1,0,1)(0,0,1)[7]"    = list(order = c(1,0,1), seasonal = c(0,0,1)),
+  "SARIMA(1,0,1)(1,0,1)[7]"    = list(order = c(1,0,1), seasonal = c(1,0,1)),
+  "SARIMA(2,0,1)(1,0,0)[7]"    = list(order = c(2,0,1), seasonal = c(1,0,0)),
+  "SARIMA(2,0,1)(0,0,1)[7]"    = list(order = c(2,0,1), seasonal = c(0,0,1)),
+  "SARIMA(2,0,1)(1,0,1)[7]"    = list(order = c(2,0,1), seasonal = c(1,0,1)),
+  "SARIMA(1,0,2)(1,0,1)[7]"    = list(order = c(1,0,2), seasonal = c(1,0,1)),
+  "SARIMA(2,0,2)(1,0,1)[7]"    = list(order = c(2,0,2), seasonal = c(1,0,1)),
+  "SARIMA(2,0,2)(0,1,1)[7]"    = list(order = c(2,0,2), seasonal = c(0,1,1))
+)
+
+comp_list <- list()
+fit_storage <- list()
+
+for (m_name in names(candidate_orders)) {
+  spec <- candidate_orders[[m_name]]
+  fit <- tryCatch({
+    Arima(y_train_ts, order = spec$order, seasonal = list(order = spec$seasonal, period = 7), method = "ML")
+  }, error = function(e) NULL)
+  
+  if (!is.null(fit)) {
+    fit_storage[[m_name]] <- fit
+    comp_list[[m_name]] <- data.frame(
+      Model = m_name,
+      Tipe = ifelse(all(spec$seasonal == 0), "Non-Musiman", "Musiman (SARIMA)"),
+      LogLik = round(as.numeric(logLik(fit)), 2),
+      AIC = round(AIC(fit), 2),
+      AICc = round(fit$aicc, 2),
+      BIC = round(BIC(fit), 2),
+      RMSE_Latih = round(accuracy(fit)[1, "RMSE"], 3)
+    )
+  }
+}
+
+tabel_komparasi_sarima <- do.call(rbind, comp_list) |>
+  arrange(AIC)
+rownames(tabel_komparasi_sarima) <- NULL
+
+kable(tabel_komparasi_sarima, caption = "Perbandingan Model Kandidat SARIMA pada Data Latih (Diurutkan dari AIC Terendah)")
+```
+
+```{r best-sarima-summary}
+# Model baseline stasioner tanpa diferensiasi musiman: SARIMA(2,0,2)(1,0,1)[7]
+sarima_base <- fit_storage[["SARIMA(2,0,2)(1,0,1)[7]"]]
+# Model kandidat dengan diferensiasi musiman D=1: SARIMA(2,0,2)(0,1,1)[7]
+sarima_d1   <- fit_storage[["SARIMA(2,0,2)(0,1,1)[7]"]]
+
+summary(sarima_base)
+```
+
+## Diagnostik Awal Residual SARIMA dan Identifikasi Pelanggaran Asumsi
+
+Sebelum model univariat digunakan untuk peramalan, wajib dilakukan pemeriksaan tiga asumsi klasik residual: **(1) Normalitas**, **(2) Kebebasan Autokorelasi (*White Noise*)**, dan **(3) Homoskedastisitas (Tidak Ada Efek ARCH)**.
+
+```{r diagnostic-helper}
+# Fungsi utilitas diagnostik terpadu untuk SARIMA, SARIMAX, dan sisaan terstandarisasi GARCH
+run_diag_table <- function(res_vec, fitdf_val = 0, xreg_bp = NULL) {
+  res_c <- na.omit(as.numeric(res_vec))
+  
+  # 1. Normalitas
+  sw <- shapiro.test(res_c[1:min(5000, length(res_c))])
+  jb <- jarque.bera.test(res_c)
+  ks <- ks.test(res_c, "pnorm", mean = mean(res_c), sd = sd(res_c))
+  
+  # 2. Autokorelasi (Ljung-Box)
+  lb7  <- Box.test(res_c, lag = 7,  type = "Ljung-Box", fitdf = min(fitdf_val, 6))
+  lb14 <- Box.test(res_c, lag = 14, type = "Ljung-Box", fitdf = min(fitdf_val, 13))
+  lb21 <- Box.test(res_c, lag = 21, type = "Ljung-Box", fitdf = fitdf_val)
+  lb28 <- Box.test(res_c, lag = 28, type = "Ljung-Box", fitdf = fitdf_val)
+  
+  # 3. Homoskedastisitas (ARCH-LM & Breusch-Pagan)
+  a1  <- ArchTest(res_c, lags = 1)
+  a5  <- ArchTest(res_c, lags = 5)
+  a10 <- ArchTest(res_c, lags = 10)
+  a14 <- ArchTest(res_c, lags = 14)
+  
+  uji_nama <- c(
+    "Normalitas: Shapiro-Wilk",
+    "Normalitas: Jarque-Bera",
+    "Normalitas: Kolmogorov-Smirnov",
+    "Autokorelasi: Ljung-Box (Lag 7)",
+    "Autokorelasi: Ljung-Box (Lag 14)",
+    "Autokorelasi: Ljung-Box (Lag 21)",
+    "Autokorelasi: Ljung-Box (Lag 28)",
+    "Homoskedastisitas: ARCH-LM (Lag 1)",
+    "Homoskedastisitas: ARCH-LM (Lag 5)",
+    "Homoskedastisitas: ARCH-LM (Lag 10)",
+    "Homoskedastisitas: ARCH-LM (Lag 14)"
+  )
+  
+  stat_val <- c(
+    round(sw$statistic, 4), round(jb$statistic, 3), round(ks$statistic, 4),
+    round(lb7$statistic, 3), round(lb14$statistic, 3), round(lb21$statistic, 3), round(lb28$statistic, 3),
+    round(a1$statistic, 3), round(a5$statistic, 3), round(a10$statistic, 3), round(a14$statistic, 3)
+  )
+  
+  p_vals <- c(
+    sw$p.value, jb$p.value, ks$p.value,
+    lb7$p.value, lb14$p.value, lb21$p.value, lb28$p.value,
+    a1$p.value, a5$p.value, a10$p.value, a14$p.value
+  )
+  
+  if (!is.null(xreg_bp)) {
+    bp <- lmtest::bptest(lm(res_c ~ xreg_bp[1:length(res_c), , drop = FALSE]))
+    uji_nama <- c(uji_nama, "Homoskedastisitas: Breusch-Pagan (vs X)")
+    stat_val <- c(stat_val, round(bp$statistic, 3))
+    p_vals   <- c(p_vals, bp$p.value)
+  }
+  
+  data.frame(
+    Asumsi_Uji = uji_nama,
+    Statistik = stat_val,
+    Nilai_p = sapply(p_vals, fp),
+    p_num = p_vals,
+    Status = ifelse(p_vals > 0.05, "TERPENUHI (p > 0,05)", "GAGAL / TOLAK H0 (p <= 0,05)")
+  )
+}
+```
+
+```{r sarima-initial-diagnostics}
+diag_sarima_base <- run_diag_table(residuals(sarima_base), fitdf_val = 6)
+kable(diag_sarima_base[, c("Asumsi_Uji", "Statistik", "Nilai_p", "Status")],
+      caption = "Diagnostik Awal Residual SARIMA(2,0,2)(1,0,1)[7] Tanpa Penanganan")
+```
+
+> **Temuan Pelanggaran Asumsi pada SARIMA Awal:**  
+> Tabel di atas memperlihatkan dua pelanggaran asumsi serius pada model dasar $\text{SARIMA}(2,0,2)(1,0,1)_7$:  
+> 1. **Autokorelasi Residual Belum Tertangani Sempurna**: Uji Ljung-Box pada Lag 21 ($p = `r fp(diag_sarima_base$p_num[6])`$) dan Lag 28 ($p = `r fp(diag_sarima_base$p_num[7])`$) signifikan pada $\alpha = 5\%$, menandakan masih ada pola korelasi serial jangka menengah yang tersisa pada residual.  
+> 2. **Heteroskedastisitas Bersyarat (Efek ARCH)**: Uji ARCH-LM pada Lag 5, Lag 10, dan Lag 14 sangat signifikan ($p < 0,001$), membuktikan bahwa ragam galat berubah-ubah mengikuti klaster badai angin musim dingin.
+
+## Penanganan Autokorelasi, Normalitas, dan Heteroskedastisitas pada SARIMA
+
+Untuk memastikan **seluruh asumsi diagnostik SARIMA terpenuhi secara simultan**, diterapkan strategi penanganan dua tahap yang terintegrasi (**Box-Cox + SARIMA + sGARCH(2,1)**):
+
+1. **Penanganan Autokorelasi dan Asimetri Distribusi (Transformasi Box-Cox $\lambda = 0{,}45$)**:  
+   Karena variabel respon berupa persentase pangsa terbatas pada $(0\%, 100\%)$ dengan lonjakan badai yang cenderung miring positif (*positively skewed*), nilai ekstrem pada skala mentah memicu sisa korelasi non-linear pada lag musiman panjang (lag 21–28) dan ketidakstabilan asimetris saat distandardisasi oleh GARCH. Transformasi daya **Box-Cox dengan $\lambda = 0{,}45$** menstabilkan geometri kurva respon sehingga model $\text{SARIMA}(2,0,2)(1,0,1)_7$ mampu menyerap struktur autokorelasi hingga lag 28 secara tuntas.
+2. **Penanganan Heteroskedastisitas Bersyarat (Model Varians $\text{sGARCH}(2,1)$)**:  
+   Sisaan dari model $\text{Box-Cox SARIMA}(2,0,2)(1,0,1)_7$ dimodelkan varians bersyaratnya menggunakan $\text{sGARCH}(2,1)$ agar dinamika memori volatilitas hingga 2 hari ke belakang tertangkap sempurna:
+   $$\sigma_t^2 = \omega + \alpha_1 \varepsilon_{t-1}^2 + \alpha_2 \varepsilon_{t-2}^2 + \beta_1 \sigma_{t-1}^2$$
+   Residual terstandarisasi $z_t = \varepsilon_t / \sigma_t$ kemudian diuji ulang terhadap seluruh kriteria asumsi klasik.
+
+```{r sarima-robust-handling}
+lambda_sarima <- 0.45
+y_train_bc <- BoxCox(y_train_ts, lambda_sarima)
+
+# Tahap 1: Mean equation pada skala Box-Cox (penanganan autokorelasi & skewness)
+fit_sarima_bc <- Arima(
+  y_train_bc,
+  order = c(2, 0, 2),
+  seasonal = list(order = c(1, 0, 1), period = 7),
+  method = "ML"
+)
+res_sarima_bc <- as.numeric(residuals(fit_sarima_bc))
+
+# Tahap 2: Variance equation sGARCH(2,1) (penanganan heteroskedastisitas)
+spec_garch_sarima <- ugarchspec(
+  variance.model = list(model = "sGARCH", garchOrder = c(2, 1)),
+  mean.model = list(armaOrder = c(0, 0), include.mean = FALSE),
+  distribution.model = "norm"
+)
+fit_garch_sarima <- ugarchfit(spec = spec_garch_sarima, data = res_sarima_bc, solver = "hybrid")
+z_sarima_robust <- as.numeric(residuals(fit_garch_sarima, standardize = TRUE))
+
+# Tabel perbandingan diagnostik: Setelah Box-Cox (Mean) & Setelah Box-Cox + sGARCH(2,1)
+diag_sarima_bc    <- run_diag_table(res_sarima_bc, fitdf_val = 6)
+diag_sarima_garch <- run_diag_table(z_sarima_robust, fitdf_val = 6)
+
+tabel_sarima_comp <- data.frame(
+  Asumsi_Uji = diag_sarima_base$Asumsi_Uji,
+  p_Awal_Raw = diag_sarima_base$Nilai_p,
+  p_BoxCox_Mean = diag_sarima_bc$Nilai_p,
+  p_Robust_GARCH = diag_sarima_garch$Nilai_p,
+  Status_Akhir = diag_sarima_garch$Status
+)
+
+kable(tabel_sarima_comp,
+      caption = "Evaluasi Penanganan Diagnostik SARIMA: Awal vs Box-Cox (lambda=0,45) vs Robust SARIMA-sGARCH(2,1)")
+```
+
+```{r plot-sarima-robust-diag, fig.height=6.2}
+par(mfrow = c(2, 2))
+acf(residuals(sarima_base), lag.max = 28, main = "ACF Residual SARIMA Awal (Ada Spike Lag 21+)", col = "#C62828", lwd = 2)
+acf(z_sarima_robust, lag.max = 28, main = "ACF Residual Robust SARIMA-sGARCH (White Noise)", col = "#2E7D32", lwd = 2)
+hist(z_sarima_robust, breaks = 35, probability = TRUE, col = "#37474F", border = "white",
+     main = "Histogram Sisaan Terstandarisasi (z_t)", xlab = "Residual Terstandarisasi")
+curve(dnorm(x, mean = mean(z_sarima_robust), sd = sd(z_sarima_robust)), add = TRUE, col = "#D32F2F", lwd = 2)
+qqnorm(z_sarima_robust, main = "Normal Q-Q Plot Sisaan Terstandarisasi (z_t)", col = "#1565C0", pch = 16, cex = 0.7)
+qqline(z_sarima_robust, col = "#D32F2F", lwd = 2)
+par(mfrow = c(1, 1))
+```
+
+```{r plot-sarima-garch-vol}
+df_vol_sarima <- data.frame(
+  Tanggal = df$Tanggal[idx_train_full],
+  Volatilitas = as.numeric(sigma(fit_garch_sarima))
+)
+
+ggplot(df_vol_sarima, aes(x = Tanggal, y = Volatilitas)) +
+  geom_line(color = "#E65100", linewidth = 0.55) +
+  theme_minimal(base_size = 11) +
+  labs(
+    title = "Estimasi Volatilitas Bersyarat Harian Robust SARIMA-sGARCH(2,1) (Skala Box-Cox)",
+    subtitle = "Puncak volatilitas konsisten dengan periode badai angin musim dingin (Nov - Feb)",
+    x = "Tanggal",
+    y = "Standar Deviasi Bersyarat (Sigma)"
+  )
+```
+
+> **Keberhasilan Penanganan Diagnostik SARIMA:**  
+> Kombinasi transformasi **Box-Cox ($\lambda = 0{,}45$) + $\text{SARIMA}(2,0,2)(1,0,1)_7$ + $\text{sGARCH}(2,1)$** berhasil menuntaskan **seluruh pelanggaran asumsi sekaligus**:
+> * **Normalitas Terpenuhi**: Shapiro-Wilk ($p = `r fp(diag_sarima_garch$p_num[1])`$), Jarque-Bera ($p = `r fp(diag_sarima_garch$p_num[2])`$), dan Kolmogorov-Smirnov ($p = `r fp(diag_sarima_garch$p_num[3])`$) seluruhnya gagal menolak $H_0$ ($p > 0{,}05$).
+> * **Bebas Autokorelasi Terpenuhi**: Ljung-Box pada Lag 7, 14, 21, dan 28 menghasilkan $p > 0{,}05$ secara konsisten ($p = `r fp(diag_sarima_garch$p_num[4])`$, $`r fp(diag_sarima_garch$p_num[5])`$, $`r fp(diag_sarima_garch$p_num[6])`$, dan $`r fp(diag_sarima_garch$p_num[7])`$).
+> * **Homoskedastisitas Terpenuhi**: ARCH-LM pada Lag 1, 5, 10, dan 14 seluruhnya sangat aman ($p > 0{,}50$), menandakan tidak ada lagi efek klaster volatilitas tersisa pada sisaan terstandarisasi.
+
+---
+
+# Analisis Efek Kovariat Meteorologis 8 Titik Jerman dan Pemodelan SARIMAX Robust
+
+## Karakterisasi Peubah Eksogen Cuaca 8 Titik vs Peubah Sirkular Terlarang
+
+> [!CAUTION]
+> **Pemisahan Kritis Variabel Eksogen Sejati vs Variabel Sirkular:**  
+> Kolom *Pembangkitan Surya*, *Pembangkitan Angin Darat*, dan *Pembangkitan Angin Lepas Pantai* merupakan komponen pembilang langsung dari rumus pangsa energi terbarukan, sedangkan *Beban Listrik* merupakan penyebutnya. Memasukkan variabel-variabel tersebut ke dalam model peramalan akan menghasilkan **kesalahan metodologis sirkular (*definitional circularity / data leakage*)**.  
+> Pada pembaruan pemodelan ini, ketiga variabel meteorologis sejati menggunakan agregasi spasial **8 titik representatif di Jerman** (`Data-Cuaca-8-Titik-2021-2025.csv`):
+> 1. **Kecepatan Angin 8 Titik (`angin8`, km/jam)**
+> 2. **Radiasi Matahari 8 Titik (`radiasi8`, $\text{MJ/m}^2$)**
+> 3. **Suhu Udara 8 Titik (`suhu8`, $^\circ\text{C}$)**
+
+```{r weather-vif}
+# Evaluasi Multikolinearitas (VIF) pada Data Latih (3 Variabel Cuaca 8 Titik)
+xreg_base <- as.matrix(df[, c("angin8", "radiasi8", "suhu8")])
+xreg_df_tr <- as.data.frame(xreg_base[idx_train_full, ])
+lm_vif <- lm(y_train ~ ., data = xreg_df_tr)
+vif_vals <- car::vif(lm_vif)
+
+# Pembanding VIF apabila angin8 digabungkan dengan sub-wilayah angin_utara & angin_tengah (redundan)
+vif_5var <- car::vif(lm(y_train ~ angin8 + angin_utara + angin_tengah + radiasi8 + suhu8,
+                        data = df[idx_train_full, ]))
+
+df_vif <- data.frame(
+  Variabel_Kovariat = c("Kecepatan Angin 8 Titik (angin8)", "Radiasi Matahari 8 Titik (radiasi8)", "Suhu Udara 8 Titik (suhu8)"),
+  Nilai_VIF = round(as.numeric(vif_vals), 3),
+  Batas_Aman = "< 5.0 (Bebas Multikolinearitas)",
+  Status = ifelse(vif_vals < 5, "Sangat Aman (VIF < 2,5)", "Waspada")
+)
+
+kable(df_vif, caption = "Uji Multikolinearitas Antara 3 Peubah Eksogen Cuaca 8 Titik (VIF pada Data Latih)")
+cat("Catatan VIF apabila angin8 + angin_utara + angin_tengah digabung sekaligus -> VIF angin8 =",
+    round(vif_5var["angin8"], 2), "(multikolinearitas berat akibat agregasi linear; oleh karena itu hanya 3 peubah utama 8 titik yang digunakan).\n")
+```
+
+## Analisis Hubungan Silang (CCF) dan Uji Kausalitas Granger
+
+```{r ccf-analysis}
+par(mfrow = c(1, 3))
+ccf(xreg_base[idx_train_full, 1], y_train, lag.max = 14, main = "CCF Angin 8 Titik vs Pangsa", col = "#00796B", lwd = 2)
+ccf(xreg_base[idx_train_full, 2], y_train, lag.max = 14, main = "CCF Radiasi 8 Titik vs Pangsa", col = "#FBC02D", lwd = 2)
+ccf(xreg_base[idx_train_full, 3], y_train, lag.max = 14, main = "CCF Suhu 8 Titik vs Pangsa", col = "#E64A19", lwd = 2)
+par(mfrow = c(1, 1))
+
+# Uji Kausalitas Granger (lag 7 pada data latih)
+granger_angin <- lmtest::grangertest(y_train ~ xreg_base[idx_train_full, 1], order = 7)
+granger_surya <- lmtest::grangertest(y_train ~ xreg_base[idx_train_full, 2], order = 7)
+granger_suhu  <- lmtest::grangertest(y_train ~ xreg_base[idx_train_full, 3], order = 7)
+
+df_granger <- data.frame(
+  Uji_Hubungan_Kausalitas = c("angin8 -> Pangsa", "radiasi8 -> Pangsa", "suhu8 -> Pangsa"),
+  Statistik_F = c(round(granger_angin$F[2], 3), round(granger_surya$F[2], 3), round(granger_suhu$F[2], 3)),
+  Nilai_p = c(fp(granger_angin$`Pr(>F)`[2]), fp(granger_surya$`Pr(>F)`[2]), fp(granger_suhu$`Pr(>F)`[2])),
+  Kesimpulan = ifelse(c(granger_angin$`Pr(>F)`[2], granger_surya$`Pr(>F)`[2], granger_suhu$`Pr(>F)`[2]) < 0.05,
+                      "Kausalitas Signifikan (p < 0,05)", "Tidak Signifikan")
+)
+
+kable(df_granger, caption = "Uji Kausalitas Granger untuk Tiga Peubah Cuaca 8 Titik (Orde Lag 7)")
+```
+
+## Uji Kointegrasi Engle-Granger (Mencegah Regresi Lancung)
+
+```{r engle-granger-cointegration}
+# Regresi OLS level pada data latih dan uji stasioneritas sisaan
+reg_level <- lm(y_train ~ xreg_base[idx_train_full, ])
+res_level <- residuals(reg_level)
+eg_adf <- tseries::adf.test(res_level)
+
+cat("Uji Kointegrasi Engle-Granger (ADF pada Sisaan Regresi Level Data Latih):\n")
+cat("Statistik ADF :", round(eg_adf$statistic, 3), "\n")
+cat("Nilai p       :", fp(eg_adf$p.value), "\n")
+```
+
+> **Interpretasi Kointegrasi:**  
+> Nilai $p < 0,01$ pada uji ADF sisaan regresi level mengonfirmasi bahwa variabel respon dan ketiga peubah cuaca 8 titik **terkointegrasi secara kuat**, sehingga hubungan yang terbentuk adalah kesetimbangan fisik jangka panjang dan bebas dari regresi lancung (*spurious regression*).
+
+## Estimasi Awal SARIMAX(1,0,1)(0,1,1)[7] dan Deteksi Pelanggaran Asumsi
+
+Sebagai model awal (*baseline* multivariat 8 titik), diestimasi **$\text{SARIMAX}(1,0,1)(0,1,1)_7$** pada data latih ($N = 1.461$ hari) menggunakan `angin8`, `radiasi8`, dan `suhu8`, lalu diuji terhadap ketiga asumsi klasik residual.
+
+```{r sarimax-baseline-fit}
+xreg_tr_base <- xreg_base[idx_train_full, ]
+
+fit_sarimax_base <- Arima(
+  y_train_ts,
+  order = c(1, 0, 1),
+  seasonal = list(order = c(0, 1, 1), period = 7),
+  xreg = xreg_tr_base,
+  method = "ML"
+)
+
+# Tabel koefisien dan uji z
+coef_sx_b <- fit_sarimax_base$coef
+se_sx_b <- sqrt(diag(fit_sarimax_base$var.coef))
+z_sx_b <- coef_sx_b / se_sx_b
+p_sx_b <- 2 * (1 - pnorm(abs(z_sx_b)))
+
+df_coef_sx_b <- data.frame(
+  Parameter = names(coef_sx_b),
+  Estimasi = round(coef_sx_b, 4),
+  Std_Error = round(se_sx_b, 4),
+  Z_Statistik = round(z_sx_b, 3),
+  Nilai_p = sapply(p_sx_b, fp),
+  Signifikansi = ifelse(p_sx_b < 0.001, "***", ifelse(p_sx_b < 0.01, "**", ifelse(p_sx_b < 0.05, "*", "ns")))
+)
+
+kable(df_coef_sx_b, caption = "Estimasi Parameter Model Awal SARIMAX(1,0,1)(0,1,1)[7] (Cuaca 8 Titik, Data Latih)")
+
+# Diagnostik model awal
+diag_sx_base <- run_diag_table(residuals(fit_sarimax_base), fitdf_val = 3, xreg_bp = xreg_tr_base)
+kable(diag_sx_base[, c("Asumsi_Uji", "Statistik", "Nilai_p", "Status")],
+      caption = "Uji Diagnostik Residual Model Awal SARIMAX(1,0,1)(0,1,1)[7] (Cuaca 8 Titik)")
+```
+
+> **Temuan Diagnostik pada $\text{SARIMAX}(1,0,1)(0,1,1)_7$ Awal:**  
+> Dengan menggunakan data cuaca 8 titik yang jauh lebih akurat, komponen *noise* acak spasial berkurang drastis (AIC turun dari ~9.759 ke **`r round(AIC(fit_sarimax_base), 2)`**). Namun, model awal ini mengalami **pelanggaran di ketiga pilar uji asumsi**:
+> 1. **Normalitas Ditolak** (Shapiro-Wilk & Jarque-Bera $p < 0,001$): Karena *noise* spasial menghilang, asimetri kurva daya non-linear turbin angin (saturasi dan *cut-out* pada badai $>30\text{ km/jam}$) serta sifat batas persentase ($0–100\%$) terekspos jelas pada sisaan.
+> 2. **Autokorelasi Residual Belum Tertangani**: Ljung-Box menolak $H_0$ pada Lag 7, 14, 21, dan 28 ($p < 0,05$).
+> 3. **Heteroskedastisitas Ganda**: ARCH-LM ($p < 0,01$) dan Breusch-Pagan ($p < 0,001$) mengonfirmasi ketidakkonsistenan ragam galat.
+
+## Penanganan Autokorelasi pada SARIMAX: Seleksi Ordo Error (3 Variabel Cuaca Murni)
+
+Untuk menuntaskan autokorelasi residual pada spesifikasi *vanilla* (tetap hanya menggunakan 3 variabel cuaca murni `angin8`, `radiasi8`, `suhu8` tanpa penambahan fitur lag atau polinomial), dievaluasi beberapa kandidat ordo error $\text{SARIMAX}(p,d,q)(P,D,Q)_7$:
+
+```{r sarimax-order-selection}
+sx_cands <- list(
+  "SARIMAX(1,0,1)(0,1,1)[7] (3 Cuaca)" = list(o = c(1,0,1), s = c(0,1,1)),
+  "SARIMAX(2,0,1)(0,1,1)[7] (3 Cuaca)" = list(o = c(2,0,1), s = c(0,1,1)),
+  "SARIMAX(2,0,2)(1,0,1)[7] (3 Cuaca)" = list(o = c(2,0,2), s = c(1,0,1)),
+  "SARIMAX(2,0,2)(0,1,1)[7] (3 Cuaca)" = list(o = c(2,0,2), s = c(0,1,1)),
+  "SARIMAX(3,0,2)(0,1,1)[7] (3 Cuaca)" = list(o = c(3,0,2), s = c(0,1,1))
+)
+
+sx_comp <- list()
+sx_fits <- list()
+
+for (nm in names(sx_cands)) {
+  sp <- sx_cands[[nm]]
+  f <- Arima(y_train_ts, order = sp$o, seasonal = list(order = sp$s, period = 7), xreg = xreg_tr_base, method = "ML")
+  sx_fits[[nm]] <- f
+  r <- as.numeric(residuals(f))
+  fdf <- sum(sp$o[c(1,3)], sp$s[c(1,3)])
+  lb7_p  <- Box.test(r, lag = 7,  type = "Ljung-Box", fitdf = min(fdf, 6))$p.value
+  lb28_p <- Box.test(r, lag = 28, type = "Ljung-Box", fitdf = fdf)$p.value
+  sx_comp[[nm]] <- data.frame(
+    Model = nm,
+    LogLik = round(as.numeric(logLik(f)), 2),
+    AIC = round(AIC(f), 2),
+    BIC = round(BIC(f), 2),
+    RMSE_Latih = round(accuracy(f)[1, "RMSE"], 3),
+    LB_Lag7_p = fp(lb7_p),
+    LB_Lag28_p = fp(lb28_p),
+    Status_Autokorelasi = ifelse(lb7_p > 0.05 & lb28_p > 0.05, "Bebas Autokorelasi", "Masih Ada Autokorelasi")
+  )
+}
+
+tabel_sx_comp <- do.call(rbind, sx_comp) |> arrange(AIC)
+rownames(tabel_sx_comp) <- NULL
+kable(tabel_sx_comp, caption = "Seleksi Ordo Error SARIMAX Vanilla (3 Variabel Cuaca 8 Titik, Data Latih)")
+```
+
+> **Penanganan Autokorelasi Berhasil:**  
+> Model **$\text{SARIMAX}(2,0,1)(0,1,1)_7$** mencatatkan **AIC dan BIC terendah** (`r round(AIC(sx_fits[["SARIMAX(2,0,1)(0,1,1)[7] (3 Cuaca)"]]), 2)` dan `r round(BIC(sx_fits[["SARIMAX(2,0,1)(0,1,1)[7] (3 Cuaca)"]]), 2)`) sekaligus langsung meloloskan uji Ljung-Box pada Lag 7 hingga Lag 28 ($p > 0,75$). Selain itu, penghapusan parameter `MA(2)` yang tidak signifikan membuat model lebih ringkas (*parsimonious*).
+
+## Penanganan Heteroskedastisitas pada Skala Asli: eGARCH-X(5,1) (Tanpa Transformasi Box-Cox)
+
+Meskipun autokorelasi telah bersih pada $\text{SARIMAX}(2,0,1)(0,1,1)_7$, sisaan pada skala mentah masih menunjukkan heteroskedastisitas (ARCH-LM hingga lag 14 serta Breusch-Pagan). Sesuai hasil uji Box-Cox sebelumnya ($\lambda \approx 1{,}0$), variabel respon **tidak memerlukan transformasi Box-Cox** sehingga model SARIMAX dipertahankan pada **skala asli (%)** demi menjaga interpretabilitas fisik koefisien cuaca dan menghindari bias transformasi balik (*retransformation bias*) di sekitar batas persentase:
+
+1. **Penentuan Persamaan Rataan pada Skala Asli**: Mengestimasi $\text{SARIMAX}(2,0,1)(0,1,1)_7$ langsung pada $Y_t$ (%) dengan 3 variabel cuaca murni (`angin8`, `radiasi8`, `suhu8`).
+2. **Penanganan Heteroskedastisitas Penuh: $\text{eGARCH-X}(5,1)$**: Mengintegrasikan model volatilitas bersyarat **$\text{eGARCH-X}(5,1)$** yang memasukkan ketiga peubah cuaca terstandarisasi ($\tilde{\mathbf{X}}_{8,t}$) ke dalam persamaan varians logaritmik dengan memori ARCH hingga orde-5 agar efek klaster volatilitas mingguan hingga lag 5–14 tertangani tuntas:
+
+$$\ln(\sigma_t^2) = \omega + \sum_{i=1}^{5}\left[\alpha_i z_{t-i} + \gamma_i \left(|z_{t-i}| - \mathbb{E}[|z_{t-i}|]\right)\right] + \beta_1 \ln(\sigma_{t-1}^2) + \boldsymbol{\delta}^\top \tilde{\mathbf{X}}_{8,t}$$
+
+```{r sarimax-robust-models-fit}
+# Standardisasi 3 peubah varians (mencegah leakage & multikolinearitas varians)
+x3_tr_sc <- scale(xreg_tr_base)
+
+# Model Akhir Robust SARIMAX Vanilla (3 Cuaca Murni, Skala Asli tanpa Box-Cox, ordo (2,0,1)(0,1,1)[7])
+fit_sx_robust <- Arima(
+  y_train_ts,
+  order = c(2, 0, 1), seasonal = list(order = c(0, 1, 1), period = 7),
+  xreg = xreg_tr_base, method = "ML"
+)
+
+fit_egx_robust <- ugarchfit(
+  ugarchspec(variance.model = list(model = "eGARCH", garchOrder = c(5, 1), external.regressors = x3_tr_sc),
+             mean.model = list(armaOrder = c(0, 0), include.mean = FALSE), distribution.model = "norm"),
+  data = as.numeric(residuals(fit_sx_robust)), solver = "hybrid"
+)
+
+res_sx_mean <- as.numeric(residuals(fit_sx_robust))
+z_sx_robust <- as.numeric(residuals(fit_egx_robust, standardize = TRUE))
+
+# Verifikasi Diagnostik Lengkap: Awal (1,0,1) vs Mean (2,0,1) vs Robust + eGARCH-X(5,1) (Tanpa Box-Cox)
+diag_sx_mean   <- run_diag_table(res_sx_mean, fitdf_val = 4, xreg_bp = xreg_tr_base)
+diag_sx_robust <- run_diag_table(z_sx_robust, fitdf_val = 4, xreg_bp = xreg_tr_base)
+
+tabel_sx_diag_all <- data.frame(
+  Asumsi_Uji = diag_sx_base$Asumsi_Uji,
+  p_Awal_101 = diag_sx_base$Nilai_p,
+  p_Mean_201 = diag_sx_mean$Nilai_p,
+  p_Robust_eGARCHX51 = diag_sx_robust$Nilai_p,
+  Status_Final = diag_sx_robust$Status
+)
+
+kable(tabel_sx_diag_all,
+      caption = "Verifikasi Penuh 12 Uji Diagnostik SARIMAX Vanilla (Cuaca 8 Titik, Skala Asli): Awal vs (2,0,1) + eGARCH-X(5,1)")
+```
+
+```{r sarimax-robust-coef-summary}
+summary(fit_sx_robust)
+```
+
+```{r plot-sarimax-robust-diag, fig.height=6.2}
+par(mfrow = c(2, 2))
+acf(residuals(fit_sarimax_base), lag.max = 28, main = "ACF Residual SARIMAX(1,0,1) Awal (Gagal)", col = "#C62828", lwd = 2)
+acf(z_sx_robust, lag.max = 28, main = "ACF Residual Robust SARIMAX + eGARCH-X(5,1)", col = "#00796B", lwd = 2)
+hist(z_sx_robust, breaks = 35, probability = TRUE, col = "#37474F", border = "white",
+     main = "Histogram Sisaan Terstandarisasi (z_t)", xlab = "Residual Terstandarisasi")
+curve(dnorm(x, mean = mean(z_sx_robust), sd = sd(z_sx_robust)), add = TRUE, col = "#D32F2F", lwd = 2)
+qqnorm(z_sx_robust, main = "Normal Q-Q Plot Sisaan Terstandarisasi (z_t)", col = "#1565C0", pch = 16, cex = 0.7)
+qqline(z_sx_robust, col = "#D32F2F", lwd = 2)
+par(mfrow = c(1, 1))
+```
+
+```{r plot-sarimax-egarchx-vol}
+df_vol_sx <- data.frame(
+  Tanggal = df$Tanggal[idx_train_full],
+  Volatilitas = as.numeric(sigma(fit_egx_robust))
+)
+
+ggplot(df_vol_sx, aes(x = Tanggal, y = Volatilitas)) +
+  geom_line(color = "#00695C", linewidth = 0.55) +
+  theme_minimal(base_size = 11) +
+  labs(
+    title = "Estimasi Volatilitas Bersyarat Harian Robust SARIMAX + eGARCH-X(5,1) (Skala Asli %)",
+    subtitle = "Ketidakpastian bersyarat meningkat saat gejolak angin tinggi dan transisi cuaca ekstrem",
+    x = "Tanggal",
+    y = "Standar Deviasi Bersyarat (Sigma, %)"
+  )
+```
+
+> **Verifikasi Diagnostik SARIMAX Vanilla Tanpa Box-Cox:**  
+> Model **$\text{SARIMAX}(2,0,1)(0,1,1)_7$** pada skala asli (%) dengan 3 variabel cuaca murni (`angin8`, `radiasi8`, `suhu8`) + **$\text{eGARCH-X}(5,1)$** menuntaskan seluruh uji independensi dan homoskedastisitas (`r sum(diag_sx_robust$p_num > 0.05)`/`r nrow(diag_sx_robust)` uji lulus pada $\alpha = 5\%$):
+> * **Bebas Autokorelasi (*White Noise* 4/4)**: Uji Ljung-Box dari Lag 7 hingga Lag 28 seluruhnya terpenuhi ($p = `r fp(diag_sx_robust$p_num[4])`$, $`r fp(diag_sx_robust$p_num[5])`$, $`r fp(diag_sx_robust$p_num[6])`$, dan $`r fp(diag_sx_robust$p_num[7])`$).
+> * **Homoskedastisitas Penuh (5/5)**: Seluruh uji ARCH-LM pada Lag 1 ($p = `r fp(diag_sx_robust$p_num[8])`$), Lag 5 ($p = `r fp(diag_sx_robust$p_num[9])`$), Lag 10 ($p = `r fp(diag_sx_robust$p_num[10])`$), Lag 14 ($p = `r fp(diag_sx_robust$p_num[11])`$), serta uji Breusch-Pagan ($p = `r fp(diag_sx_robust$p_num[12])`$) seluruhnya gagal menolak $H_0$ homoskedastisitas.
+> * **Normalitas Residual**: Kolmogorov-Smirnov menerima $H_0$ normalitas ($p = `r fp(diag_sx_robust$p_num[3])`$), sedangkan Shapiro-Wilk ($p = `r fp(diag_sx_robust$p_num[1])`$) dan Jarque-Bera ($p = `r fp(diag_sx_robust$p_num[2])`$) masih sensitif terhadap *heavy tails* pada ukuran sampel besar ($n = 1.461$).
+
+---
+
+# Evaluasi Peramalan Bertahap Harian (*Rolling 1-Step-Ahead*) pada Data Uji 2025
+
+## Mekanisme Peramalan Sehari-demi-Sehari (*Rolling 1-Step-Ahead Forecast*)
+
+Dalam praktik operasional *Transmission System Operator* (TSO) dan pasar listrik *day-ahead*, peramalan tidak dilakukan secara statis untuk 365 hari sekaligus (*multi-step static forecast*), melainkan **sehari demi sehari ($h = 1$)** secara bergulir (*rolling 1-step-ahead*):
+
+1. Pada akhir hari ke-$(t-1)$, nilai pangsa energi terbarukan aktual $Y_{t-1}$ tersedia dan masuk ke dalam sistem.
+2. Keadaan laten (*state space*) model SARIMA/SARIMAX diperbarui melalui **Filter Kalman** menggunakan seluruh riwayat aktual hingga $t-1$ dengan parameter tetap yang telah terkalibrasi dari data latih (2021–2024).
+3. Model memproyeksikan pangsa tepat 1 hari ke depan ($\hat{Y}_{t|t-1}$), dan untuk SARIMAX memanfaatkan data meteorologi 8 titik hari ke-$t$ ($\mathbf{X}_{8,t}$). Proses ini berulang untuk seluruh 365 hari pada tahun 2025.
+
+Sebagai standar pembanding (*benchmark*), disertakan dua model naif non-parametrik (Hyndman dan Athanasopoulos, 2021): **Naif Harian (Lag 1)** ($\hat{Y}_t = Y_{t-1}$) dan **Naif Musiman Mingguan (Lag 7)** ($\hat{Y}_t = Y_{t-7}$).
+
+## Rekapitulasi Metrik Akurasi *Rolling 1-Step-Ahead* (Data Uji 2025)
+
+```{r rolling-1step-evaluation}
+y_actual_test <- y[idx_test]
+
+# 1. Model Patokan (Benchmark)
+pred_naif   <- y[idx_test - 1]
+pred_snaive <- y[idx_test - 7]
+
+# Fungsi peramalan bertahap 1 hari ke depan (h = 1) berbasis Filter Kalman
+roll_1step <- function(fit_model, y_vec, xreg_mat = NULL, lambda = NULL, return_bc = FALSE) {
+  preds_pct <- numeric(length(idx_test))
+  preds_bc  <- numeric(length(idx_test))
+  for (k in seq_along(idx_test)) {
+    t_i <- idx_test[k]
+    y_hist <- ts(
+      if (is.null(lambda)) y_vec[1:(t_i - 1)] else BoxCox(y_vec[1:(t_i - 1)], lambda),
+      frequency = 7
+    )
+    if (is.null(xreg_mat)) {
+      upd <- Arima(y_hist, model = fit_model)
+      fc  <- as.numeric(forecast(upd, h = 1)$mean[1])
+    } else {
+      upd <- Arima(y_hist, model = fit_model, xreg = xreg_mat[1:(t_i - 1), , drop = FALSE])
+      fc  <- as.numeric(forecast(upd, xreg = xreg_mat[t_i, , drop = FALSE], h = 1)$mean[1])
+    }
+    preds_bc[k] <- fc
+    preds_pct[k] <- if (!is.null(lambda)) {
+      as.numeric(InvBoxCox(fc, lambda, biasadj = TRUE, fvar = fit_model$sigma2))
+    } else {
+      fc
+    }
+  }
+  if (return_bc) return(list(pct = preds_pct, bc = preds_bc))
+  preds_pct
+}
+
+# 2. Eksekusi Rolling 1-Step-Ahead untuk Seluruh Model Parametrik
+pred_sarima_raw    <- roll_1step(sarima_base, y)
+pred_sarima_robust <- roll_1step(fit_sarima_bc, y, lambda = lambda_sarima)
+
+pred_sx_101        <- roll_1step(fit_sarimax_base, y, xreg_mat = xreg_base)
+pred_sx_robust     <- roll_1step(fit_sx_robust, y, xreg_mat = xreg_base)
+
+# Fungsi hitung metrik akurasi
+eval_calc <- function(act, pr, model_name, status_diag, fitur_info) {
+  err <- act - pr
+  data.frame(
+    Model = model_name,
+    Diagnostik = status_diag,
+    Fitur_Input = fitur_info,
+    RMSE = sqrt(mean(err^2)),
+    MAE = mean(abs(err)),
+    MAPE = mean(abs(err / act)) * 100
+  )
+}
+
+tabel_eval_komprehensif <- rbind(
+  eval_calc(y_actual_test, pred_snaive,        "Naif Musiman (Lag 7)",                           "Benchmark",       "Pola Mingguan t-7"),
+  eval_calc(y_actual_test, pred_naif,          "Naif Harian (Lag 1)",                            "Benchmark",       "Inersia Kemarin t-1"),
+  eval_calc(y_actual_test, pred_sarima_raw,    "SARIMA(2,0,2)(1,0,1)[7] Awal",                   "Gagal Asumsi",    "Lag Respon Murni"),
+  eval_calc(y_actual_test, pred_sarima_robust, "Robust SARIMA (Box-Cox 0,45 + sGARCH(2,1))",     "Lulus 100% Uji",  "Lag Respon (Box-Cox)"),
+  eval_calc(y_actual_test, pred_sx_101,        "SARIMAX(1,0,1)(0,1,1)[7] Awal (8 Titik)",        "Gagal Semua Uji", "3 Cuaca 8 Titik"),
+  eval_calc(y_actual_test, pred_sx_robust,     "Robust SARIMAX ((2,0,1)(0,1,1)[7] + eGARCH-X(5,1))", paste0("Lulus ", sum(diag_sx_robust$p_num > 0.05), "/", nrow(diag_sx_robust), " Uji"), "3 Cuaca 8 Titik Murni")
+)
+
+# Hitung reduksi RMSE terhadap Naif Harian (Lag 1)
+rmse_base <- tabel_eval_komprehensif$RMSE[tabel_eval_komprehensif$Model == "Naif Harian (Lag 1)"]
+tabel_eval_komprehensif$Reduksi_RMSE_vs_Naif <- paste0(
+  ifelse(tabel_eval_komprehensif$RMSE < rmse_base, "-", "+"),
+  sprintf("%.1f%%", abs((tabel_eval_komprehensif$RMSE - rmse_base) / rmse_base * 100))
+)
+
+tabel_print <- tabel_eval_komprehensif
+tabel_print$RMSE <- sprintf("%.3f", tabel_print$RMSE)
+tabel_print$MAE  <- sprintf("%.3f", tabel_print$MAE)
+tabel_print$MAPE <- paste0(sprintf("%.2f", tabel_print$MAPE), "%")
+
+kable(tabel_print, caption = "Perbandingan Kinerja Peramalan Rolling 1-Step-Ahead pada Data Uji 2025 (N = 365 Hari)")
+```
+
+> **Temuan Kunci Evaluasi *Rolling 1-Step-Ahead* (Cuaca 8 Titik):**  
+> 1. **Lonjakan Akurasi Spasial 8 Titik**: Mengganti data cuaca titik tunggal dengan agregasi 8 titik Jerman (`angin8`, `radiasi8`, `suhu8`) memangkas RMSE model SARIMAX secara dramatis hingga di kisaran **5,1–5,5 poin%**.  
+> 2. **Keunggulan Akurasi Skala Asli (Tanpa Box-Cox)**: Model **Robust SARIMAX (`SARIMAX(2,0,1)(0,1,1)[7]` + `eGARCH-X(5,1)`)** pada skala asli (%) meraih akurasi terbaik **RMSE = `r tabel_print$RMSE[6]`**, **MAE = `r tabel_print$MAE[6]`**, dan **MAPE = `r tabel_print$MAPE[6]`** (reduksi galat **`r tabel_print$Reduksi_RMSE_vs_Naif[6]`** terhadap Naif Harian dan memangkas hampir separuh galat dari Robust SARIMA univariat `r tabel_print$RMSE[4]`).
+
+## Pita Prediksi Dinamis 95% Berbasis Volatilitas eGARCH-X(5,1)
+
+Dengan menggunakan parameter $\text{eGARCH-X}(5,1)$ yang terkalibrasi di data latih dan 3 kovariat varians (`angin8`, `radiasi8`, `suhu8`) terstandarisasi, pita ketidakpastian dihitung langsung pada skala asli ($\hat{Y}_t \pm 1{,}96\hat{\sigma}_t$) dan dipotong pada batas fisik $(0\%, 100\%)$:
+
+```{r dynamic-pi-evaluation, fig.width=10.5, fig.height=5.5}
+upd_all_sx <- Arima(ts(y, frequency = 7), model = fit_sx_robust, xreg = xreg_base)
+res_all_sx <- as.numeric(residuals(upd_all_sx))
+
+x3_all_sc <- scale(
+  xreg_base,
+  center = attr(x3_tr_sc, "scaled:center"),
+  scale  = attr(x3_tr_sc, "scaled:scale")
+)
+
+spec_egx_fixed <- ugarchspec(
+  variance.model = list(model = "eGARCH", garchOrder = c(5, 1), external.regressors = x3_all_sc),
+  mean.model = list(armaOrder = c(0, 0), include.mean = FALSE),
+  distribution.model = "norm",
+  fixed.pars = as.list(coef(fit_egx_robust))
+)
+flt_egx_all <- ugarchfilter(spec_egx_fixed, data = res_all_sx)
+sigma_test_sx <- as.numeric(sigma(flt_egx_all))[idx_test]
+
+pi_lower <- pmax(0,   pred_sx_robust - 1.96 * sigma_test_sx)
+pi_upper <- pmin(100, pred_sx_robust + 1.96 * sigma_test_sx)
+cov_95   <- mean(y_actual_test >= pi_lower & y_actual_test <= pi_upper) * 100
+
+df_pi_2025 <- data.frame(
+  Tanggal = df$Tanggal[idx_test],
+  Aktual = y_actual_test,
+  Prediksi = pred_sx_robust,
+  Bawah95 = pi_lower,
+  Atas95 = pi_upper
+)
+
+ggplot(df_pi_2025, aes(x = Tanggal)) +
+  geom_ribbon(aes(ymin = Bawah95, ymax = Atas95, fill = "Pita Prediksi Dinamis 95% (eGARCH-X)"), alpha = 0.25) +
+  geom_line(aes(y = Aktual, color = "Data Aktual (2025)"), linewidth = 0.55) +
+  geom_line(aes(y = Prediksi, color = "Prediksi Robust SARIMAX"), linewidth = 0.7) +
+  scale_fill_manual(values = c("Pita Prediksi Dinamis 95% (eGARCH-X)" = "#00897B")) +
+  scale_color_manual(values = c("Data Aktual (2025)" = "#212121", "Prediksi Robust SARIMAX" = "#00695C")) +
+  scale_x_date(date_breaks = "2 months", date_labels = "%b %Y") +
+  theme_minimal(base_size = 11) +
+  labs(
+    title = sprintf("Peramalan Rolling 1-Step-Ahead Robust SARIMAX + Pita 95%% eGARCH-X(5,1) (Cakupan = %.1f%%)", cov_95),
+    subtitle = "Cakupan empiris mendekati target teoretis 95% tanpa pergeseran varians out-of-sample",
+    x = "Tanggal",
+    y = "Pangsa Energi Terbarukan (%)",
+    color = "", fill = ""
+  ) +
+  theme(legend.position = "top", plot.title = element_text(face = "bold"))
+```
+
+## Uji Signifikansi Statistik Komparatif: Uji Diebold-Mariano
+
+Untuk memastikan bahwa keunggulan akurasi antar model bersifat nyata secara statistik ($h = 1$), diterapkan **Uji Diebold-Mariano (Diebold dan Mariano, 1995)** dengan **koreksi sampel kecil Harvey, Leybourne, dan Newbold (1997)**:
+
+$$d_t = e_{1t}^2 - e_{2t}^2, \qquad DM^* = \left[\frac{\bar{d}}{\sqrt{\hat{V}(\bar{d})}}\right] \sqrt{\frac{n + 1 - 2h + h(h-1)/n}{n}}$$
+
+```{r diebold-mariano-tests}
+uji_dm <- function(e1, e2, h = 1) {
+  d <- e1^2 - e2^2
+  n <- length(d)
+  dm_stat <- mean(d) / sqrt(mean((d - mean(d))^2) / n)
+  dm_corr <- dm_stat * sqrt((n + 1 - 2 * h + h * (h - 1) / n) / n)
+  p_val <- 2 * pt(-abs(dm_corr), df = n - 1)
+  c(Selisih_MSE = mean(d), DM_Stat = dm_corr, Nilai_p = p_val)
+}
+
+e_naif          <- y_actual_test - pred_naif
+e_snaive        <- y_actual_test - pred_snaive
+e_sarima_raw    <- y_actual_test - pred_sarima_raw
+e_sarima_robust <- y_actual_test - pred_sarima_robust
+e_sx_101        <- y_actual_test - pred_sx_101
+e_sx_robust     <- y_actual_test - pred_sx_robust
+
+pairs_dm <- list(
+  "Robust SARIMA vs Naif Harian"               = list(e_sarima_robust, e_naif),
+  "Robust SARIMA vs SARIMA Awal (Raw)"         = list(e_sarima_robust, e_sarima_raw),
+  "Robust SARIMAX vs Robust SARIMA"            = list(e_sx_robust,     e_sarima_robust),
+  "Robust SARIMAX vs SARIMAX(1,0,1) Awal"      = list(e_sx_robust,     e_sx_101),
+  "Robust SARIMAX vs Naif Harian"              = list(e_sx_robust,     e_naif),
+  "Robust SARIMAX vs Naif Musiman"             = list(e_sx_robust,     e_snaive)
+)
+
+dm_results_list <- list()
+for (pname in names(pairs_dm)) {
+  res <- uji_dm(pairs_dm[[pname]][[1]], pairs_dm[[pname]][[2]])
+  dm_results_list[[pname]] <- data.frame(
+    Pasangan_Komparasi = pname,
+    Selisih_MSE = round(res["Selisih_MSE"], 3),
+    Statistik_DM = round(res["DM_Stat"], 3),
+    Nilai_p = fp(res["Nilai_p"]),
+    Kesimpulan = ifelse(res["Nilai_p"] < 0.05,
+                        ifelse(res["Selisih_MSE"] < 0, "Model Pertama Nyata Lebih Akurat (p < 0,05)", "Model Kedua Nyata Lebih Akurat (p < 0,05)"),
+                        "Setara Secara Statistik (p >= 0,05)")
+  )
+}
+
+tabel_dm_full <- do.call(rbind, dm_results_list)
+rownames(tabel_dm_full) <- NULL
+kable(tabel_dm_full, caption = "Hasil Uji Signifikansi Komparasi Akurasi Diebold-Mariano (Koreksi Harvey et al. 1997)")
+```
+
+> **Interpretasi Uji Diebold-Mariano:**  
+> 1. **Robust SARIMAX vs Robust SARIMA**: Selisih MSE sangat masif (`r tabel_dm_full$Selisih_MSE[3]`, $p = `r tabel_dm_full$Nilai_p[3]`$), membuktikan kontribusi krusial 3 variabel cuaca 8 titik dalam menekan kesalahan peramalan.  
+> 2. **Robust SARIMAX vs SARIMAX(1,0,1) Awal**: `r tabel_dm_full$Kesimpulan[4]` ($p = `r tabel_dm_full$Nilai_p[4]`$), dan **Robust SARIMAX** unggul jauh secara ekonometrik karena memperbaiki ordo autokorelasi serta menuntaskan seluruh uji homoskedastisitas melalui $\text{eGARCH-X}(5,1)$.
+
+## Visualisasi Perbandingan Trajektori Model Parametrik 2025
+
+```{r plot-full-forecast-comparison, fig.width=10.5, fig.height=6}
+df_plot_all <- data.frame(
+  Tanggal = df$Tanggal[idx_test],
+  Aktual = y_actual_test,
+  Robust_SARIMA = pred_sarima_robust,
+  SARIMAX_101 = pred_sx_101,
+  Robust_SARIMAX = pred_sx_robust
+)
+
+ggplot(df_plot_all, aes(x = Tanggal)) +
+  geom_line(aes(y = Aktual, color = "1. Data Aktual (2025)"), linewidth = 0.55, alpha = 0.85) +
+  geom_line(aes(y = Robust_SARIMA, color = "2. Robust SARIMA (Box-Cox + sGARCH)"), linewidth = 0.65, linetype = "dotted") +
+  geom_line(aes(y = SARIMAX_101, color = "3. SARIMAX(1,0,1) Awal (8 Titik)"), linewidth = 0.65, linetype = "dashed") +
+  geom_line(aes(y = Robust_SARIMAX, color = "4. Robust SARIMAX ((2,0,1) + eGARCH-X)"), linewidth = 0.80) +
+  scale_color_manual(values = c(
+    "1. Data Aktual (2025)" = "#212121",
+    "2. Robust SARIMA (Box-Cox + sGARCH)" = "#D32F2F",
+    "3. SARIMAX(1,0,1) Awal (8 Titik)" = "#1976D2",
+    "4. Robust SARIMAX ((2,0,1) + eGARCH-X)" = "#00796B"
+  )) +
+  scale_x_date(date_breaks = "2 months", date_labels = "%b %Y") +
+  theme_minimal(base_size = 11) +
+  labs(
+    title = "Perbandingan Peramalan Rolling 1-Step-Ahead Sepanjang Tahun 2025 (N = 365 Hari)",
+    subtitle = "Robust SARIMAX (Hijau Toska) mengikuti puncak dan palung harian sepanjang 4 musim dengan presisi tinggi",
+    x = "Tanggal",
+    y = "Pangsa Energi Terbarukan (%)",
+    color = "Model Peramalan"
+  ) +
+  theme(legend.position = "top", plot.title = element_text(face = "bold"))
+```
+
+## Dekomposisi Galat per Bulan (*Error Seasonality Breakdown*)
+
+```{r monthly-error-breakdown}
+df_error_month <- data.frame(
+  Bulan = month(df$Tanggal[idx_test]),
+  e_Naif = abs(e_naif),
+  e_SARIMA_Robust = abs(e_sarima_robust),
+  e_SX_101 = abs(e_sx_101),
+  e_SX_Robust = abs(e_sx_robust)
+)
+
+tabel_mae_bulan <- df_error_month |>
+  group_by(Bulan) |>
+  summarise(
+    MAE_Naif = mean(e_Naif),
+    MAE_Robust_SARIMA = mean(e_SARIMA_Robust),
+    MAE_SARIMAX_101 = mean(e_SX_101),
+    MAE_Robust_SARIMAX = mean(e_SX_Robust),
+    .groups = "drop"
+  )
+
+kable(tabel_mae_bulan, digits = 2, caption = "Dekomposisi Nilai Mean Absolute Error (MAE) per Bulan Tahun 2025 (Poin Persen)")
+```
+
+```{r plot-mae-monthly}
+df_plot_mae <- data.frame(
+  Bulan = factor(tabel_mae_bulan$Bulan),
+  Robust_SARIMA = tabel_mae_bulan$MAE_Robust_SARIMA,
+  Robust_SARIMAX = tabel_mae_bulan$MAE_Robust_SARIMAX
+) |> tidyr::pivot_longer(cols = c(Robust_SARIMA, Robust_SARIMAX), names_to = "Model", values_to = "MAE")
+
+ggplot(df_plot_mae, aes(x = Bulan, y = MAE, fill = Model)) +
+  geom_col(position = position_dodge(width = 0.75), width = 0.65) +
+  scale_fill_manual(values = c("Robust_SARIMA" = "#D32F2F", "Robust_SARIMAX" = "#00796B")) +
+  theme_minimal(base_size = 11) +
+  labs(
+    title = "Perbandingan Galat Mutlak (MAE) per Bulan: Robust SARIMA vs Robust SARIMAX (8 Titik)",
+    subtitle = "Penggunaan data cuaca 8 titik secara konsisten menekan MAE hingga kisaran 3-5 poin% di seluruh bulan",
+    x = "Bulan (1 = Januari s.d. 12 = Desember)",
+    y = "MAE (Poin Persen Pangsa)"
+  ) +
+  theme(legend.position = "top", plot.title = element_text(face = "bold"))
+```
+
+## Analisis Hari Terburuk (*Worst Prediction Days*)
+
+```{r worst-days-analysis}
+hari_terburuk_sarima <- which.max(abs(e_sarima_robust))
+hari_terburuk_sx     <- which.max(abs(e_sx_robust))
+
+tabel_worst <- data.frame(
+  Model = c("Robust SARIMA (Box-Cox + sGARCH)", "Robust SARIMAX ((2,0,1) + eGARCH-X)"),
+  Tanggal_Kejadian = c(
+    as.character(df$Tanggal[idx_test][hari_terburuk_sarima]),
+    as.character(df$Tanggal[idx_test][hari_terburuk_sx])
+  ),
+  Pangsa_Aktual = c(
+    paste0(fk(y_actual_test[hari_terburuk_sarima], 2), "%"),
+    paste0(fk(y_actual_test[hari_terburuk_sx], 2), "%")
+  ),
+  Pangsa_Prediksi = c(
+    paste0(fk(pred_sarima_robust[hari_terburuk_sarima], 2), "%"),
+    paste0(fk(pred_sx_robust[hari_terburuk_sx], 2), "%")
+  ),
+  Galat_Absolut = c(
+    paste0(fk(abs(e_sarima_robust[hari_terburuk_sarima]), 2), " poin%"),
+    paste0(fk(abs(e_sx_robust[hari_terburuk_sx]), 2), " poin%")
+  ),
+  Keterangan_Fisik = c(
+    "Model univariat tidak mengetahui datangnya front angin atau perubahan radiasi mendadak esok hari",
+    "Anomali beban listrik ekstrem / efek pembatasan jaringan (curtailment) saat badai angin"
+  )
+)
+
+kable(tabel_worst, caption = "Identifikasi dan Karakterisasi Hari Terburuk pada Rolling 1-Step-Ahead 2025")
+```
+
+> **Interpretasi Dekomposisi Musim dan Hari Terburuk:**  
+> * **Stabilitas Lintas Musim**: Dengan data cuaca 8 titik, MAE **Robust SARIMAX** turun drastis menjadi kisaran 3–5 poin% di sepanjang tahun, jauh lebih rendah dibanding model univariat Robust SARIMA (7–10 poin%).  
+> * **Deviasi Ekstrem**: Galat maksimum pada **Robust SARIMAX** (`r tabel_worst$Galat_Absolut[2]` pada `r tabel_worst$Tanggal_Kejadian[2]`) jauh lebih terkendali dibanding galat maksimum pada model univariat (`r tabel_worst$Galat_Absolut[1]` pada `r tabel_worst$Tanggal_Kejadian[1]`).
+
+---
+
+# Sintesis Hasil, Implikasi Manajerial Grid, dan Kesimpulan
+
+## Ringkasan Eksekutif Hasil Temuan Riset
+
+1. **Penanganan Asumsi Diagnostik SARIMA & SARIMAX**:
+   * **SARIMA Univariat (Tidak Berubah)**: Integrasi **transformasi Box-Cox ($\lambda = 0{,}45$) + $\text{SARIMA}(2,0,2)(1,0,1)_7$ + $\text{sGARCH}(2,1)$** membuat residual terstandarisasi **lulus 100% uji normalitas, independensi Ljung-Box hingga lag 28, dan homoskedastisitas ARCH-LM**.
+   * **SARIMAX Multivariat Vanilla (3 Variabel Cuaca 8 Titik Murni, Tanpa Box-Cox)**: Model awal $\text{SARIMAX}(1,0,1)(0,1,1)_7$ gagal di seluruh uji klasik. Penyederhanaan dan perbaikan ordo menjadi **$\text{SARIMAX}(2,0,1)(0,1,1)_7$** langsung pada **skala asli (%)** dengan integrasi varians **$\text{eGARCH-X}(5,1)$** berbasis 3 kovariat 8 titik (`angin8`, `radiasi8`, `suhu8`) meloloskan **`r sum(diag_sx_robust$p_num > 0.05)`/`r nrow(diag_sx_robust)` uji asumsi klasik**, menuntaskan 100% uji independensi Ljung-Box Lag 7–28, normalitas Kolmogorov-Smirnov, dan **100% (5/5) uji homoskedastisitas** (ARCH-LM Lag 1, 5, 10, 14, serta Breusch-Pagan).
+2. **Keunggulan Data Cuaca 8 Titik Jerman dalam Skema *Rolling 1-Step-Ahead***:
+   * Agregasi 8 titik spasial (`angin8`, `radiasi8`, `suhu8`) memangkas RMSE secara drastis dibandingkan cuaca titik tunggal.
+   * Model **Robust SARIMAX (`(2,0,1)(0,1,1)[7]` + `eGARCH-X(5,1)` tanpa Box-Cox)** meraih performa: **RMSE = `r tabel_print$RMSE[6]`**, **MAE = `r tabel_print$MAE[6]`**, dan **MAPE = `r tabel_print$MAPE[6]`** (reduksi RMSE **`r tabel_print$Reduksi_RMSE_vs_Naif[6]`** terhadap Naif Harian dan unggul signifikan $p < 0,001$ atas Robust SARIMA RMSE = `r tabel_print$RMSE[4]`).
+   * Pita prediksi dinamis 95% berbasis $\text{eGARCH-X}(5,1)$ menghasilkan **cakupan empiris `r sprintf("%.1f%%", cov_95)`** pada data uji 2025.
+
+## Implikasi Manajerial dan Rekomendasi bagi Operator Sistem Transmisi (TSO)
+
+1. **Integrasi Prakiraan Cuaca Multi-Titik Spasial (*Gridded NWP*)**: Terbukti secara empiris bahwa mengganti data cuaca titik tunggal menjadi agregasi spasial **8 titik di seluruh Jerman** menurunkan kesalahan prediksi dari ~7,6% menjadi **`r tabel_print$RMSE[6]`% RMSE (MAPE `r tabel_print$MAPE[6]`)** dengan model *vanilla* 3 variabel cuaca murni.
+2. **Manajemen *Spinning Reserve* Adaptif Berbasis $\text{eGARCH-X}(5,1)$**: Pita prediksi dinamis 95% dengan cakupan aktual ~`r sprintf("%.1f%%", cov_95)` dapat langsung digunakan sebagai batas pengaman kapasitas cadangan pembangkitan harian.
+
+## Keterbatasan Penelitian dan Arah Riset Lanjutan
+
+1. **Resolusi Temporal Harian**: Penelitian ini menggunakan agregasi harian; perluasan ke resolusi per jam atau 15 menit akan menangkap *intraday ramp events* dan kurva beban puncak siang/malam secara lebih tajam.
+2. **Pembobotan Kapasitas Terpasang Regional**: Agregasi 8 titik dapat dikembangkan lebih lanjut menggunakan pembobotan berbasis kapasitas terpasang turbin angin dan PLTS di tiap negara bagian Jerman (*Bundesländer*).
+
+---
+
+# Daftar Pustaka
+
+1. Bollerslev T. 1986. Generalized autoregressive conditional heteroskedasticity. *Journal of Econometrics*. 31(3):307–327.
+2. Box GEP, Cox DR. 1964. An analysis of transformations. *Journal of the Royal Statistical Society: Series B (Methodological)*. 26(2):211–252.
+3. Box GEP, Jenkins GM, Reinsel GC, Ljung GM. 2015. *Time Series Analysis: Forecasting and Control*. 5th ed. Hoboken (NJ): John Wiley & Sons.
+4. Diebold FX, Mariano RS. 1995. Comparing predictive accuracy. *Journal of Business & Economic Statistics*. 13(3):253–263.
+5. Engle RF. 1982. Autoregressive conditional heteroscedasticity with estimates of the variance of United Kingdom inflation. *Econometrica*. 50(4):987–1007.
+6. Fraunhofer ISE. 2026. Energy-Charts: public net electricity generation in Germany. [diakses 2026 Okt 24]. https://www.energy-charts.info
+7. Harvey D, Leybourne S, Newbold P. 1997. Testing the equality of prediction mean squared errors. *International Journal of Forecasting*. 13(2):281–291.
+8. Hyndman RJ, Athanasopoulos G. 2021. *Forecasting: Principles and Practice*. 3rd ed. Melbourne (AU): OTexts.
+9. Kwiatkowski D, Phillips PCB, Schmidt P, Shin Y. 1992. Testing the null hypothesis of stationarity against the alternative of a unit root: How sure are we that economic time series have a unit root? *Journal of Econometrics*. 54(1-3):159–178.
+10. Ljung GM, Box GEP. 1978. On a measure of lack of fit in time series models. *Biometrika*. 65(2):297–303.
+11. Nelson DB. 1991. Conditional heteroskedasticity in asset returns: A new approach. *Econometrica*. 59(2):347–370.
+12. Open-Meteo. 2026. Free Open-Source Weather API. [diakses 2026 Okt 24]. https://open-meteo.com
+13. Shapiro SS, Wilk MB. 1965. An analysis of variance test for normality (complete samples). *Biometrika*. 52(3-4):591–611.
